@@ -1,6 +1,6 @@
 [package]
 name = "dji-log-parser-js"
-version = "0.8.0"
+version = "0.9.0"
 description = "Javascript bindings for dji-log-parser rust library"
 categories.workspace = true
 authors.workspace = true

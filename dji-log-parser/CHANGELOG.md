@@ -4,6 +4,12 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+### Breaking changes
+
+- Frames: `Frame` has a new public field, `adsb`: code that builds a `Frame` with all its fields, without `..Default::default()`, must add it.
+
 ### Added
 
 - Frames: `adsb`, the manned aircraft received by ADS-B, from the `ADSBFlightData` record read in the frame: their ICAO address, position, heading, altitude relative to the drone, distance and warning level, and their speed or altitude when the drone reports them. Empty in the frames without such a record, as most of them: the drones write about one per second.

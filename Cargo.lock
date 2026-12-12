@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "dji-log-parser"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aes",
  "async-channel",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "dji-log-parser-js"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dji-log-parser",
  "js-sys",

@@ -4,6 +4,16 @@ Changes of the `dji-log-parser-js` package, the JavaScript bindings of `dji-log-
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+### Added
+
+- Frames: `adsb`, the manned aircraft received by ADS-B, from `dji-log-parser` 0.9.0.
+
+### Fixed
+
+- Frames: the OSD records at 0 s before the first Custom record make one frame, from `dji-log-parser` 0.9.0.
+
 ## [0.8.0] - 2026-12-03
 
 ### Added
