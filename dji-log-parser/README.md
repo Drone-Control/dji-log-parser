@@ -6,13 +6,13 @@
 A Rust library for parsing DJI flight logs (`DJIFlightRecord_*.txt`), with support for all log
 versions and encryptions.
 
-It is part of [dji-log-toolkit](https://github.com/lvauvillier/dji-log-toolkit), with a CLI that
-exports logs to JSON, CSV, GeoJSON, KML and [Rerun](https://rerun.io), and JavaScript bindings.
+It comes with JavaScript bindings,
+[dji-log-parser-js](https://github.com/dronerefly/dji-log-parser/tree/master/dji-log-parser-js).
 
 ## Features
 
 - Parse all log versions, from 1 to 14, including encrypted logs (version 13+), checked on a
-  [corpus](https://github.com/lvauvillier/dji-log-toolkit/blob/master/dji-log-parser/tests/corpus/README.md)
+  [corpus](https://github.com/dronerefly/dji-log-parser/blob/master/dji-log-parser/tests/corpus/README.md)
   of about 200 real logs
 - Normalize records across log versions into frames with a consistent format: position,
   attitude, speeds, batteries, RC, camera, gimbal, obstacle avoidance, RTK, serial numbers and
@@ -54,7 +54,7 @@ println!("Details: {:?}", parser.details);
 
 For logs version 13 and later, keychains must be retrieved from the DJI API to decode the records,
 with an API key: see
-[how to obtain one](https://github.com/lvauvillier/dji-log-toolkit/blob/master/docs/encryption.md).
+[how to obtain one](https://github.com/dronerefly/dji-log-parser/blob/master/docs/encryption.md).
 
 ```rust
 // Replace `__DJI_API_KEY__` with your actual API key
@@ -125,4 +125,4 @@ For more information, including an overview of the log format,
 ## License
 
 dji-log-parser is available under the MIT license. See the
-[LICENSE](https://github.com/lvauvillier/dji-log-toolkit/blob/master/LICENSE) file for more info.
+[LICENSE](https://github.com/dronerefly/dji-log-parser/blob/master/LICENSE) file for more info.

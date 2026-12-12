@@ -4,6 +4,7 @@ use std::borrow::Borrow;
 use tsify_next::Tsify;
 
 use crate::layout::details::Details;
+use crate::record::adsb_flight_data::ADSBAircraft;
 use crate::record::aircraft_info::{AircraftInfo, AircraftInfoMessage};
 use crate::record::flight_controller_common_osd_field::FlightControllerCommonOSDField;
 use crate::record::osd::{AppCommand, GroundOrSky, OSD};
@@ -73,6 +74,9 @@ pub struct Frame {
     pub rtk: FrameRTK,
     pub serial: FrameSerial,
     pub firmware: FrameFirmware,
+    /// Manned aircraft received by ADS-B, from the record read in this frame: empty in the frames
+    /// without one, as most of them (about one record per second)
+    pub adsb: Vec<ADSBAircraft>,
 }
 
 impl Frame {
@@ -85,6 +89,7 @@ impl Frame {
         self.camera.is_photo = bool::default();
         self.app.tip = String::default();
         self.app.warn = String::default();
+        self.adsb.clear();
 
         if self.battery.is_cell_voltage_estimated {
             self.battery.cell_voltages.fill(0.0);
@@ -264,6 +269,8 @@ struct FrameBuilder {
     has_custom_photo: bool,
     /// Whether a camera record was read: the Custom records give the video recording without them
     has_camera_record: bool,
+    /// Whether a Custom record was read: the frames before have no date
+    has_custom_record: bool,
     /// The camera records keep their photo flag for several records
     is_shooting_photo: bool,
     /// Altitude of the home point from the GNSS, more precise than the one of the home records,
@@ -305,6 +312,7 @@ impl FrameBuilder {
             is_shooting_photo: false,
             has_custom_photo: false,
             has_camera_record: false,
+            has_custom_record: false,
             home_altitude: None,
             geoid_height: None,
             previous_osd: None,
@@ -327,9 +335,12 @@ impl FrameBuilder {
                 // updates its frame instead of starting a new one. The Mavic 4 Pro writes an extra
                 // record about 25 ms after every other one, some apps write each record twice
                 // (Mavic 2 Enterprise in version 8), or write the last one again when the next one
-                // is late. Logs without flight time (A2 flight controller) keep all their records.
-                let is_same_time =
-                    osd.fly_time > 0.0 && self.previous_fly_time == Some(osd.fly_time);
+                // is late. Logs without flight time (A2 flight controller) keep all their records,
+                // but those before the first Custom record: without a date either, the frames would
+                // have the same time as the next one, out of reach (two OSD records at 0.0 s before
+                // the first Custom record of Mavic 2 Enterprise logs).
+                let is_same_time = self.previous_fly_time == Some(osd.fly_time)
+                    && (osd.fly_time > 0.0 || !self.has_custom_record);
                 self.previous_fly_time = Some(osd.fly_time);
 
                 if self.frame_index > 0 && !is_same_time {
@@ -607,6 +618,7 @@ impl FrameBuilder {
                 }
             }
             Record::Custom(custom) => {
+                self.has_custom_record = true;
                 frame.custom.date_time = custom.update_timestamp;
                 if custom.camera_shoot == 1 && custom.video_shoot == 0 {
                     frame.camera.is_photo = true;
@@ -707,6 +719,10 @@ impl FrameBuilder {
                         append_message(&mut frame.app.tip, warning.text.as_str());
                     }
                 }
+            }
+            // Each record lists all the aircraft received: a second one in the frame replaces it
+            Record::ADSBFlightData(data) => {
+                frame.adsb.clone_from(&data.aircraft);
             }
             Record::AppTip(app_tip) => {
                 append_message(&mut frame.app.tip, app_tip.message.as_str());
