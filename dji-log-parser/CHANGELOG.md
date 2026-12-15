@@ -4,6 +4,24 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Records: `Camera` has a new public field, `photo_state`, and `RCDisplayField` has three, `is_shutter_pressed`, `is_c1_pressed` and `is_c2_pressed`: code that builds them must add them.
+- Records: the flight mode 46 is `Timelapse`, instead of `Unknown(46)`: code that matches all the flight modes must add it.
+- Frames: `FrameCamera` has a new public field, `continues_series`: code that builds a `FrameCamera` with all its fields, without `..Default::default()`, must add it.
+
+### Added
+
+- Records: `Camera.photoState`, what the camera is shooting: a single photo, a series (burst or exposure bracket) or a panorama. `isShootingSinglePhoto` only tells the first one.
+- Frames: `camera.continuesSeries`, true when the photo of the frame belongs to the same burst or exposure bracket as the photo before it, to group the photos of a series.
+- Records: `RCDisplayField.isShutterPressed`, `isC1Pressed` and `isC2Pressed`, the shutter and custom buttons of the remote controller.
+- Frames: `rc.shutterButton`, `rc.recordButton`, `rc.c1Button` and `rc.c2Button` are also given in the logs without RC records, from the RCDisplayField ones.
+
+### Fixed
+
+- Frames: `camera.isPhoto` missed most photos of the bursts and exposure brackets, all of them on the recent aircraft, and some photos of the intervals. Each photo of a series is now in its own frame (25 photos instead of 9 on a Mavic Pro log, 40 instead of 0 on a Mavic 4 Pro one), and a panorama is one photo, delimited by the Pano flight mode. The photos the camera records don't show are found from the photos left and the free space of the SD card: their number is an estimate in the logs without the photo flag of the Custom records.
+- Frames: `camera.isPhoto` counted the first photo of the log twice when a camera record showed it before the Custom record.
+
 ## [0.9.0] - 2026-12-12
 
 ### Breaking changes

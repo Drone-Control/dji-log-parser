@@ -1,6 +1,5 @@
 ---
 source: dji-log-parser/tests/snapshots.rs
-assertion_line: 109
 expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
 ---
 {
@@ -151,6 +150,7 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "LowSpeed"
@@ -478,6 +478,7 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "LowSpeed"
@@ -818,6 +819,7 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "LowSpeed"

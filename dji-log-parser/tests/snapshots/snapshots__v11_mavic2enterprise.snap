@@ -151,6 +151,7 @@ expression: "summarize(fixture(\"v11_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -491,6 +492,7 @@ expression: "summarize(fixture(\"v11_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": true,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -752,6 +754,7 @@ expression: "summarize(fixture(\"v11_mavic2enterprise.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": true,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"

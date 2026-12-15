@@ -155,6 +155,7 @@ expression: "summarize(fixture(\"v9_inspire1.txt\"), None)"
         },
         "camera": {
           "isPhoto": true,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": false,
           "sdCardState": null
@@ -418,6 +419,7 @@ expression: "summarize(fixture(\"v9_inspire1.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -681,6 +683,7 @@ expression: "summarize(fixture(\"v9_inspire1.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"

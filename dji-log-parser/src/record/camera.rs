@@ -22,6 +22,10 @@ pub struct Camera {
     pub timer_sync_state: u8,
     #[br(calc(sub_byte_field(_bitpack1, 0x38) == 1))]
     pub is_shooting_single_photo: bool,
+    /// What the camera is shooting. The records are about one per second: a short photo can be
+    /// missing
+    #[br(calc(CameraPhotoState::from(sub_byte_field(_bitpack1, 0x38))))]
+    pub photo_state: CameraPhotoState,
     #[br(calc(sub_byte_field(_bitpack1, 0xC0) != 0))]
     pub is_recording: bool,
 
@@ -74,6 +78,22 @@ pub struct Camera {
     /// seconds
     pub record_time: u16,
     pub camera_type: u8,
+}
+
+#[derive(FromPrimitive, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[repr(u8)]
+pub enum CameraPhotoState {
+    None = 0,
+    /// A single photo, or one of the photos of an interval
+    Single = 1,
+    /// Several photos at once: a burst or an exposure bracket
+    Series = 2,
+    /// One of the shots of a panorama
+    Panorama = 4,
+    #[serde(untagged)]
+    #[num_enum(catch_all)]
+    Unknown(u8),
 }
 
 #[derive(FromPrimitive, Serialize, Debug, Clone, Copy)]

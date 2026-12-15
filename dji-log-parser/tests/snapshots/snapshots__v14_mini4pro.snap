@@ -157,6 +157,7 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -416,6 +417,7 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -675,6 +677,7 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"

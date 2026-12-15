@@ -153,6 +153,7 @@ expression: "summarize(fixture(\"v8_mavicpro_2017.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": false,
           "sdCardIsInserted": false,
           "sdCardState": null
@@ -413,6 +414,7 @@ expression: "summarize(fixture(\"v8_mavicpro_2017.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": true,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"
@@ -673,6 +675,7 @@ expression: "summarize(fixture(\"v8_mavicpro_2017.txt\"), None)"
         },
         "camera": {
           "isPhoto": false,
+          "continuesSeries": false,
           "isVideo": true,
           "sdCardIsInserted": true,
           "sdCardState": "Normal"

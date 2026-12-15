@@ -426,6 +426,8 @@ pub enum FlightMode {
     /// The motors are just started. Shown as TakeOff in DJI app.
     EngineStart = 41,
     GPSGentle = 43,
+    /// Timelapse: photos taken at an interval
+    Timelapse = 46,
     /// MasterShots: automatic sequence of shots around a subject. Only seen on the Mini 4 Pro,
     /// without tip that confirms it
     MasterShots = 58,

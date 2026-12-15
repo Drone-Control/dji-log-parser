@@ -7,7 +7,7 @@ use crate::layout::details::Details;
 use crate::record::adsb_flight_data::ADSBAircraft;
 use crate::record::aircraft_info::{AircraftInfo, AircraftInfoMessage};
 use crate::record::flight_controller_common_osd_field::FlightControllerCommonOSDField;
-use crate::record::osd::{AppCommand, GroundOrSky, OSD};
+use crate::record::osd::{AppCommand, FlightMode, GroundOrSky, OSD};
 use crate::record::smart_battery_group::SmartBatteryGroup;
 use crate::record::Record;
 use crate::utils::append_message;
@@ -21,6 +21,7 @@ mod firmware;
 mod gimbal;
 mod home;
 mod osd;
+mod photos;
 mod rc;
 mod recover;
 mod rtk;
@@ -38,6 +39,7 @@ pub use firmware::FrameFirmware;
 pub use gimbal::FrameGimbal;
 pub use home::FrameHome;
 pub use osd::FrameOSD;
+use photos::{Photo, PhotoCounter};
 pub use rc::FrameRC;
 use rc::{normalized_stick, signal_percent};
 pub use recover::FrameRecover;
@@ -87,6 +89,7 @@ impl Frame {
     ///
     fn reset(&mut self) {
         self.camera.is_photo = bool::default();
+        self.camera.continues_series = false;
         self.app.tip = String::default();
         self.app.warn = String::default();
         self.adsb.clear();
@@ -264,15 +267,12 @@ struct FrameBuilder {
     /// Whether a battery record with the current in amperes was read: the current of the
     /// SmartBattery records is only used without them
     has_battery_current: bool,
-    /// Whether a Custom record marked a photo: the photos come from the Custom records then, the
-    /// camera records miss some of them
-    has_custom_photo: bool,
+    /// Finds the photos in the camera and Custom records
+    photos: PhotoCounter,
     /// Whether a camera record was read: the Custom records give the video recording without them
     has_camera_record: bool,
     /// Whether a Custom record was read: the frames before have no date
     has_custom_record: bool,
-    /// The camera records keep their photo flag for several records
-    is_shooting_photo: bool,
     /// Altitude of the home point from the GNSS, more precise than the one of the home records,
     /// which comes from the barometer
     home_altitude: Option<f32>,
@@ -309,8 +309,7 @@ impl FrameBuilder {
             frame_index: 0,
             has_total_battery: false,
             has_battery_current: false,
-            is_shooting_photo: false,
-            has_custom_photo: false,
+            photos: PhotoCounter::default(),
             has_camera_record: false,
             has_custom_record: false,
             home_altitude: None,
@@ -347,6 +346,9 @@ impl FrameBuilder {
                     frame.finalize();
                     completed = Some(frame.clone());
                     frame.reset();
+                    if let Some(photo) = self.photos.take() {
+                        frame.camera.set_photo(photo);
+                    }
                 }
 
                 let (distance, bearing) = travel_from_previous_osd(&mut self.previous_osd, osd);
@@ -359,6 +361,9 @@ impl FrameBuilder {
                 }
                 frame.osd.direction_of_travel =
                     self.direction_of_travel.filter(|_| frame.osd.h_speed > 0.0);
+
+                self.photos
+                    .push_pano_mode(matches!(osd.flight_mode, FlightMode::Pano));
 
                 // Fill OSD record
                 frame.osd.fly_time = osd.fly_time;
@@ -446,13 +451,12 @@ impl FrameBuilder {
             }
             Record::Camera(camera) => {
                 self.has_camera_record = true;
-                if camera.is_shooting_single_photo
-                    && !self.is_shooting_photo
-                    && !self.has_custom_photo
-                {
-                    frame.camera.is_photo = true;
+                self.photos.push_camera(camera);
+                if !frame.camera.is_photo {
+                    if let Some(photo) = self.photos.take() {
+                        frame.camera.set_photo(photo);
+                    }
                 }
-                self.is_shooting_photo = camera.is_shooting_single_photo;
                 frame.camera.is_video = camera.is_recording;
                 frame.camera.sd_card_is_inserted = camera.has_sd_card;
                 frame.camera.sd_card_state = Some(camera.sd_card_state);
@@ -463,6 +467,7 @@ impl FrameBuilder {
                     .set_sticks(rc.aileron, rc.elevator, rc.throttle, rc.rudder);
                 frame.rc.return_button = Some(rc.return_btn);
                 frame.rc.shutter_button = Some(rc.shutter_btn_down);
+                self.photos.push_shutter(rc.shutter_btn_down);
                 frame.rc.record_button = Some(rc.record_btn_down);
                 frame.rc.playback_button = Some(rc.playback_btn_down);
                 frame.rc.c1_button = Some(rc.custom_function_btn1_down);
@@ -473,6 +478,11 @@ impl FrameBuilder {
                     .rc
                     .set_sticks(rc.aileron, rc.elevator, rc.throttle, rc.rudder);
                 frame.rc.mode_switch = Some(rc.mode_switch);
+                frame.rc.shutter_button = Some(rc.is_shutter_pressed);
+                frame.rc.record_button = Some(rc.is_record_pressed);
+                frame.rc.c1_button = Some(rc.is_c1_pressed);
+                frame.rc.c2_button = Some(rc.is_c2_pressed);
+                self.photos.push_shutter(rc.is_shutter_pressed);
             }
             Record::AppJoystick(joystick) => {
                 frame.app.aileron = Some(joystick.aileron);
@@ -621,8 +631,14 @@ impl FrameBuilder {
                 self.has_custom_record = true;
                 frame.custom.date_time = custom.update_timestamp;
                 if custom.camera_shoot == 1 && custom.video_shoot == 0 {
-                    frame.camera.is_photo = true;
-                    self.has_custom_photo = true;
+                    // Two records in the same frame are the same photo
+                    if self.photos.push_custom() {
+                        if frame.camera.continues_series {
+                            self.photos.put_off(Photo::New);
+                        } else {
+                            frame.camera.set_photo(Photo::New);
+                        }
+                    }
                 }
                 if !self.has_camera_record && custom.camera_shoot == 0 {
                     match custom.video_shoot {
@@ -827,5 +843,14 @@ mod tests {
         assert!((distance(45.0, 6.0, 46.0, 6.0) - 111_195.0).abs() < 1.0);
         assert!((distance(0.0, 6.0, 0.0, 7.0) - 111_195.0).abs() < 1.0);
         assert_eq!(distance(45.0, 6.0, 45.0, 6.0), 0.0);
+    }
+
+    #[test]
+    fn a_photo_and_its_series_are_in_one_frame_only() {
+        let mut frame = Frame::default();
+        frame.camera.set_photo(Photo::Next);
+        assert!(frame.camera.is_photo && frame.camera.continues_series);
+        frame.reset();
+        assert!(!frame.camera.is_photo && !frame.camera.continues_series);
     }
 }

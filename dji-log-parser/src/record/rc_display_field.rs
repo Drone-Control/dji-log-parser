@@ -11,7 +11,12 @@ use tsify_next::Tsify;
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 pub struct RCDisplayField {
     #[br(temp)]
-    _unknown: [u8; 3],
+    _unknown: [u8; 2],
+    #[br(temp)]
+    _bitpack0: u8,
+    /// Indicates if the shutter button is pressed
+    #[br(calc(_bitpack0 & 0x40 != 0))]
+    pub is_shutter_pressed: bool,
     #[br(temp)]
     _bitpack1: u8,
     /// Indicates if the record button is pressed
@@ -21,6 +26,12 @@ pub struct RCDisplayField {
     _bitpack2: u8,
     #[br(calc(RCModeSwitch::from(_bitpack2 & 0x03)))]
     pub mode_switch: RCModeSwitch,
+    /// Indicates if the C1 custom button is pressed
+    #[br(calc(_bitpack2 & 0x04 != 0))]
+    pub is_c1_pressed: bool,
+    /// Indicates if the C2 custom button is pressed
+    #[br(calc(_bitpack2 & 0x08 != 0))]
+    pub is_c2_pressed: bool,
     #[br(temp)]
     _unknown2: [u8; 2],
     /// right stick - horizontal
@@ -62,8 +73,9 @@ mod tests {
     #[test]
     fn mode_switch_and_dials() {
         let mut data = [0u8; 19];
+        data[2] = 0x40;
         data[3] = 0x01;
-        data[4] = 0x02;
+        data[4] = 0x06;
         for (index, value) in [1024u16, 1024, 1024, 1024, 364, 1684]
             .into_iter()
             .enumerate()
@@ -73,7 +85,9 @@ mod tests {
 
         let rc = RCDisplayField::read_le(&mut Cursor::new(data)).unwrap();
 
+        assert!(rc.is_shutter_pressed);
         assert!(rc.is_record_pressed);
+        assert!(rc.is_c1_pressed && !rc.is_c2_pressed);
         assert_eq!(rc.mode_switch, RCModeSwitch::Tripod);
         assert_eq!((rc.gimbal, rc.right_dial), (364, 1684));
     }
