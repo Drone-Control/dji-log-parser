@@ -53,7 +53,7 @@ pub struct RCDisplayField {
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 #[repr(u8)]
 pub enum RCModeSwitch {
-    /// S, no flight in sport mode to confirm it
+    /// S
     Sport = 0,
     /// N
     Normal = 1,

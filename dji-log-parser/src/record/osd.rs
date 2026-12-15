@@ -428,6 +428,13 @@ pub enum FlightMode {
     GPSGentle = 43,
     /// Timelapse: photos taken at an interval
     Timelapse = 46,
+    /// Flight around a point of interest
+    POI = 50,
+    SmartTrack = 51,
+    MotorStopLanding = 52,
+    PreManual = 53,
+    Normal = 54,
+    Sport = 55,
     /// MasterShots: automatic sequence of shots around a subject. Only seen on the Mini 4 Pro,
     /// without tip that confirms it
     MasterShots = 58,

@@ -7,7 +7,7 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 ### Breaking changes
 
 - Records: `Camera` has a new public field, `photo_state`, and `RCDisplayField` has three, `is_shutter_pressed`, `is_c1_pressed` and `is_c2_pressed`: code that builds them must add them.
-- Records: the flight mode 46 is `Timelapse`, instead of `Unknown(46)`: code that matches all the flight modes must add it.
+- Records: the flight modes 46 and 50 to 55 are `Timelapse`, `POI`, `SmartTrack`, `MotorStopLanding`, `PreManual`, `Normal` and `Sport`, instead of `Unknown`: code that matches all the flight modes must add them.
 - Frames: `FrameCamera` has a new public field, `continues_series`: code that builds a `FrameCamera` with all its fields, without `..Default::default()`, must add it.
 
 ### Added
