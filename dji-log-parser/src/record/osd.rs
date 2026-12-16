@@ -278,6 +278,7 @@ pub enum DroneType {
     MavicPro = 16,
     Inspire2 = 17,
     Phantom4Pro = 18,
+    #[num_enum(alternatives = [34])]
     AgrasMG1 = 19,
     N3 = 20,
     Spark = 21,
@@ -285,6 +286,7 @@ pub enum DroneType {
     MavicAir = 24,
     Matrice200 = 25,
     Phantom4Advanced = 27,
+    #[num_enum(alternatives = [33])]
     Matrice210 = 28,
     Phantom3SE = 29,
     Matrice210RTK = 30,
@@ -327,18 +329,22 @@ pub enum DroneType {
     Avata2 = 94,
     Matrice4 = 99,
     Matrice4D = 100,
+    SpectaAir = 101,
     Flip = 102,
     Matrice400 = 103,
     Neo = 104,
     Air3S = 105,
+    SpectaMini = 106,
     Mini4K = 107,
     Mavic4Pro = 108,
     AgrasT100 = 109,
     Mini5Pro = 112,
+    SkyroverX1 = 123,
     Neo2 = 124,
     Avata360 = 127,
     LitoX1 = 133,
     Lito1 = 140,
+    SkyroverS1 = 164,
     #[serde(untagged)]
     #[num_enum(catch_all)]
     Unknown(u8),
@@ -691,6 +697,7 @@ pub enum NonGPSCause {
 pub enum ImuInitFailReason {
     MonitorError = 0,
     CollectingData = 1,
+    GyroDead = 2,
     AcceDead = 3,
     CompassDead = 4,
     BarometerDead = 5,
