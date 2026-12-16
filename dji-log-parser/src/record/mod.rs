@@ -193,7 +193,7 @@ impl Record {
             4 => Record::RC(content.read::<RC>(args! { version, product_type })?),
             5 => Record::Custom(content.read::<Custom>(args! { version })?),
             6 => Record::Deform(content.read(())?),
-            7 => Record::CenterBattery(content.read::<CenterBattery>(args! { version })?),
+            7 => Record::CenterBattery(content.read::<CenterBattery>(args! { length })?),
             8 => Record::SmartBattery(content.read(())?),
             9 => Record::AppTip(content.read::<AppTip>(args! { length })?),
             10 => Record::AppWarn(content.read::<AppWarn>(args! { length })?),

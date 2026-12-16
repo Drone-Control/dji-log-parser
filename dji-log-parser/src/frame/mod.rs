@@ -506,7 +506,7 @@ impl FrameBuilder {
                 frame.battery.full_capacity = battery.full_capacity as u32;
                 frame.battery.cycle_count = Some(battery.number_of_discharges);
                 frame.battery.life = valid_life(battery.life);
-                // Not recorded before version 8
+                // Missing from the shortest records
                 if battery.temperature != 0.0 {
                     frame.battery.temperature = battery.temperature;
                 }

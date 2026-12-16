@@ -20,6 +20,7 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 
 ### Fixed
 
+- Records: `CenterBattery.temperature`, `connectState`, `sumLearnCount` and `latestLearnCycle` were always 0 in the logs before version 8, which have them: `battery.temperature` of the frames is now given for these flights too.
 - Frames: `camera.isPhoto` missed most photos of the bursts and exposure brackets, all of them on the recent aircraft, and some photos of the intervals. Each photo of a series is now in its own frame (25 photos instead of 9 on a Mavic Pro log, 40 instead of 0 on a Mavic 4 Pro one), and a panorama is one photo, delimited by the Pano flight mode. The photos the camera records don't show are found from the photos left and the free space of the SD card: their number is an estimate in the logs without the photo flag of the Custom records.
 - Frames: `camera.isPhoto` counted the first photo of the log twice when a camera record showed it before the Custom record.
 
