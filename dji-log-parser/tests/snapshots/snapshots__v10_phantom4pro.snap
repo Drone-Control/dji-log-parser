@@ -273,6 +273,8 @@ expression: "summarize(fixture(\"v10_phantom4pro.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to EngineStart.; Gimbal yaw axis endpoint reached.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -535,6 +537,8 @@ expression: "summarize(fixture(\"v10_phantom4pro.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -797,6 +801,8 @@ expression: "summarize(fixture(\"v10_phantom4pro.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,

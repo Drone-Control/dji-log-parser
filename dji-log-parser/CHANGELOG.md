@@ -9,10 +9,11 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 - Records: `Camera` has a new public field, `photo_state`, and `RCDisplayField` has three, `is_shutter_pressed`, `is_c1_pressed` and `is_c2_pressed`: code that builds them must add them.
 - Records: the flight modes 46 and 50 to 55 are `Timelapse`, `POI`, `SmartTrack`, `MotorStopLanding`, `PreManual`, `Normal` and `Sport`, instead of `Unknown`.
 - Records: the drone types 101, 106, 123 and 164 are `SpectaAir`, `SpectaMini`, `SkyroverX1` and `SkyroverS1`, 33 is `Matrice210` as 28, 34 is `AgrasMG1` as 19, and the IMU initialization failure 2 is `GyroDead`, instead of `Unknown`.
-- Frames: `FrameCamera` has a new public field, `continues_series`: code that builds a `FrameCamera` with all its fields, without `..Default::default()`, must add it.
+- Frames: `FrameCamera` has a new public field, `continues_series`, and `FrameApp` has two, `status` and `status_level`: code that builds them with all their fields, without `..Default::default()`, must add them.
 
 ### Added
 
+- Frames: `app.status` and `app.statusLevel`, the status bar of the recent apps, such as "In flight" or "Battery cell error", and how serious it is, until the app changes it. Its messages weren't in the frames: some aren't among the tips nor the warnings.
 - Records: `Camera.photoState`, what the camera is shooting: a single photo, a series (burst or exposure bracket) or a panorama. `isShootingSinglePhoto` only tells the first one.
 - Frames: `camera.continuesSeries`, true when the photo of the frame belongs to the same burst or exposure bracket as the photo before it, to group the photos of a series.
 - Records: `RCDisplayField.isShutterPressed`, `isC1Pressed` and `isC2Pressed`, the shutter and custom buttons of the remote controller.

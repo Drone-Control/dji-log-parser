@@ -274,6 +274,8 @@ expression: "summarize(fixture(\"v11_spark.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to Atti.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -535,6 +537,8 @@ expression: "summarize(fixture(\"v11_spark.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -796,6 +800,8 @@ expression: "summarize(fixture(\"v11_spark.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to GPSSport.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,

@@ -725,6 +725,10 @@ impl FrameBuilder {
                 }
             }
             Record::GOBusiness(business) => {
+                if let Some(status) = &business.status {
+                    frame.app.status = (!status.text.is_empty()).then(|| status.text.clone());
+                    frame.app.status_level = status.level.filter(|_| frame.app.status.is_some());
+                }
                 for tip in business.tips.iter().flatten() {
                     append_message(&mut frame.app.tip, tip.text.as_str());
                 }

@@ -10,6 +10,14 @@ pub struct FrameApp {
     pub tip: String,
     // App warning
     pub warn: String,
+    /// Status bar of DJI Fly and DJI Pilot, such as "In flight" or "Battery cell error": it stays
+    /// until the app changes it
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub status: Option<String>,
+    /// Level of the status bar, from 1 to 3, the higher the more serious: none when the log
+    /// doesn't tell
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub status_level: Option<u8>,
     /// Right stick horizontal position (aileron) of the app, from 364 to 1684, 1024 is the center
     #[cfg_attr(target_arch = "wasm32", tsify(optional))]
     pub aileron: Option<u16>,

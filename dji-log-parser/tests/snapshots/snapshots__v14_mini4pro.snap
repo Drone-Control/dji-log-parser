@@ -276,6 +276,8 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         "app": {
           "tip": "Flight mode changed to GPSAtti.",
           "warn": "Aircraft not in flight. Vision systems and obstacle avoidance disabled (Code: 180059); GNSS signal weak. Geo-awareness function degraded. Fly with caution (Code: 30346)",
+          "status": "In flight",
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -536,6 +538,8 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         "app": {
           "tip": "",
           "warn": "",
+          "status": "In flight",
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -796,6 +800,8 @@ expression: "summarize(fixture(\"v14_mini4pro.txt\"),\nSome(keychains(\"v14_mini
         "app": {
           "tip": "",
           "warn": "",
+          "status": "In flight",
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,

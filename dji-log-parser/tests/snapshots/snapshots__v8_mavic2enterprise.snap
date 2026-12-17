@@ -271,6 +271,8 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to EngineStart.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -599,6 +601,8 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -940,6 +944,8 @@ expression: "summarize(fixture(\"v8_mavic2enterprise.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to GPSAtti.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,

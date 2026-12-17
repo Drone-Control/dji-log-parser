@@ -271,6 +271,8 @@ expression: "summarize(fixture(\"v4.txt\"), None)"
         "app": {
           "tip": "Flight mode changed to GPSAtti.",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -533,6 +535,8 @@ expression: "summarize(fixture(\"v4.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
@@ -795,6 +799,8 @@ expression: "summarize(fixture(\"v4.txt\"), None)"
         "app": {
           "tip": "",
           "warn": "",
+          "status": null,
+          "statusLevel": null,
           "aileron": null,
           "elevator": null,
           "throttle": null,
