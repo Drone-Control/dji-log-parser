@@ -12,7 +12,9 @@ pub struct FrameHome {
     pub latitude: f64,
     /// Home point longitude in degrees
     pub longitude: f64,
-    /// Home point altitude in meters
+    /// Home point altitude above the sea level in meters: from the GNSS on the aircraft with ground
+    /// station records (enterprise aircraft), else from the barometer, often tens of meters off
+    /// depending on the weather
     pub altitude: f32,
     /// Max allowed height in meters
     pub height_limit: f32,
@@ -50,4 +52,10 @@ pub struct FrameHome {
     pub max_allowed_height: f32,
     /// Index of the current flight record
     pub current_flight_record_index: u16,
+    /// Raw bit of the home record, of unknown meaning
+    pub aircraft_head_direction: u8,
+    /// Horizontal distance between the aircraft and the home point in meters, 0 without positions
+    pub distance: f32,
+    /// Maximum horizontal distance to the home point reached in meters
+    pub distance_max: f32,
 }
