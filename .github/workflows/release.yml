@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: taiki-e/create-gh-release-action@v1
         with:
-          token: ${{ secrets.DRONETOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   publish-github-npm:
     needs: create-release
@@ -65,5 +65,5 @@ jobs:
       - name: Publish to GitHub Packages (npm)
         working-directory: dji-log-parser-js/pkg
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.DRONETOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm publish
