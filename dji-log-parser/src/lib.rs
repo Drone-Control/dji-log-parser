@@ -17,35 +17,46 @@
 //!    details like `App Name`, `Category`, and `Description`.
 //! 3. After creating the app, activate it through the link sent to your email.
 //! 4. On your developer user page, find your app's details to retrieve the ApiKey
-//!    (labeled as the SDK key).
+//!    (labeled as the SDK key or App Key).
 //!
 //! ## Usage
 //!
 //! ### Initialization
 //! Initialize a `DJILog` instance from a byte slice to access version information and metadata:
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
 //! let parser = DJILog::from_bytes(bytes).unwrap();
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! ### Access general data
 //!
 //! General data are not encrypted and can be accessed from the parser for all log versions:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
 //! // Print the log version
 //! println!("Version: {:?}", parser.version);
 //!
 //! // Print the log details section
-//! println!("Details: {}", parser.details);
+//! println!("Details: {:?}", parser.details);
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! ### Retrieve keychains
 //!
 //! For logs version 13 and later, keychains must be retrieved from the DJI API to decode the records:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
 //! // Replace `__DJI_API_KEY__` with your actual apiKey
 //! let keychains = parser.fetch_keychains("__DJI_API_KEY__").unwrap();
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! Keychains can be retrieved once, serialized, and stored along with the log file for future offline use.
@@ -56,17 +67,29 @@
 //!
 //! A `Frame` is a standardized representation of log data, normalized across different log versions.
 //! It provides a consistent and easy-to-use format for analyzing and processing DJI log information.
+//! Each frame holds the state of the aircraft at an OSD record (about 10 per second), in sections:
+//! `osd`, `gimbal`, `camera`, `rc`, `battery` (with `battery1` and `battery2` on aircraft with
+//! several batteries), `home`, `recover`, `app`, `vision`, `rtk`, `serial`, `firmware` and `custom`.
 //!
 //! For versions prior to 13:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
 //! let frames = parser.frames(None);
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! For version 13 and later:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
+//! # let keychains = parser.fetch_keychains("__DJI_API_KEY__")?;
 //! let frames = parser.frames(Some(keychains));
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! ### Accessing raw Records
@@ -74,16 +97,41 @@
 //! Decrypt raw records based on the log file version.
 //! For versions prior to 13:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
 //! let records = parser.records(None);
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
 //! For version 13 and later:
 //!
-//! ```
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
+//! # let keychains = parser.fetch_keychains("__DJI_API_KEY__")?;
 //! let records = parser.records(Some(keychains));
+//! # Ok::<(), dji_log_parser::Error>(())
 //! ```
 //!
+//! ### Reading large logs
+//!
+//! [`DJILog::records_iter`] and [`DJILog::frames_iter`] read the records and the frames one by
+//! one, without keeping them all in memory:
+//!
+//! ```no_run
+//! # use dji_log_parser::DJILog;
+//! # let bytes = std::fs::read("DJIFlightRecord.txt")?;
+//! # let parser = DJILog::from_bytes(bytes)?;
+//! # let keychains = parser.fetch_keychains("__DJI_API_KEY__")?;
+//! let max_height = parser
+//!     .frames_iter(Some(keychains))?
+//!     .map(|frame| frame.osd.height)
+//!     .fold(0.0, f32::max);
+//! # Ok::<(), dji_log_parser::Error>(())
+//! ```
 //!
 //! ## Binary structure of log files:
 //!
@@ -138,10 +186,12 @@
 //! │(Encrypted + AES)|
 //! └─────────────────┘
 //! ```
+
 use base64::engine::general_purpose::STANDARD as Base64Standard;
 use base64::Engine as _;
 use binrw::io::Cursor;
 use binrw::BinRead;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -154,11 +204,12 @@ pub mod record;
 mod utils;
 
 pub use error::{Error, Result};
-use frame::{records_to_frames, Frame};
+use frame::{Frame, Frames};
 use keychain::{EncodedKeychainFeaturePoint, Keychain, KeychainFeaturePoint, KeychainsRequest};
 use layout::auxiliary::{Auxiliary, Department};
-use layout::details::Details;
+use layout::details::{Details, ProductType, DETAIL_INFO_CHECKSUM};
 use layout::prefix::Prefix;
+use record::recover::Recover;
 use record::Record;
 
 use crate::utils::pad_with_zeros;
@@ -171,6 +222,11 @@ pub struct DJILog {
     pub version: u8,
     /// Log Details. Contains record summary and general informations
     pub details: Details,
+    /// The log ends before its details, usually because the app stopped while it was recording
+    /// (version 11 and older, whose details are at the end): its records are read up to the end
+    /// of the file, and its details come from its first Recover record, without the address, the
+    /// totals and the start time.
+    pub is_truncated: bool,
 }
 
 impl DJILog {
@@ -190,11 +246,12 @@ impl DJILog {
     ///
     /// # Examples
     ///
-    /// ```
-    /// use djilog_parser::DJILog;
+    /// ```no_run
+    /// use dji_log_parser::DJILog;
     ///
-    /// let log_bytes = include_bytes!("path/to/log/file");
-    /// let log = DJILog::from_bytes(log_bytes).unwrap();
+    /// let log_bytes = std::fs::read("DJIFlightRecord.txt")?;
+    /// let log = DJILog::from_bytes(log_bytes)?;
+    /// # Ok::<(), dji_log_parser::Error>(())
     /// ```
     ///
     pub fn from_bytes(bytes: Vec<u8>) -> Result<DJILog> {
@@ -203,9 +260,34 @@ impl DJILog {
 
         let version = prefix.version;
 
+        if version < 12 && !has_details(&bytes, &prefix) {
+            prefix.recover_detail_offset(bytes.len() as u64);
+            let details = Details::from_recover(first_recover(&bytes, &prefix, version));
+            return Ok(DJILog {
+                inner: bytes,
+                prefix,
+                version,
+                details,
+                is_truncated: true,
+            });
+        }
+
         // Decode Detail
         let detail_offset = prefix.detail_offset() as usize;
-        let mut cursor = Cursor::new(pad_with_zeros(&bytes[detail_offset..], 400));
+        let detail_bytes = bytes.get(detail_offset..).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("detail offset {detail_offset} is beyond end of file"),
+            )
+        })?;
+        // Details parsing expects at least 400 bytes: only copy the end of the file when it is
+        // shorter, instead of copying the whole log
+        let detail_bytes = if detail_bytes.len() < 400 {
+            Cow::Owned(pad_with_zeros(detail_bytes, 400))
+        } else {
+            Cow::Borrowed(detail_bytes)
+        };
+        let mut cursor = Cursor::new(detail_bytes);
 
         let details = if version < 13 {
             Details::read_args(&mut cursor, (version,))?
@@ -230,6 +312,7 @@ impl DJILog {
             prefix,
             version,
             details,
+            is_truncated: false,
         })
     }
 
@@ -305,14 +388,18 @@ impl DJILog {
 
         let mut keychain: Vec<EncodedKeychainFeaturePoint> = Vec::new();
 
-        while cursor.position() < self.prefix.records_end_offset(self.inner.len() as u64) {
+        let records_end = self.prefix.records_end_offset(self.inner.len() as u64);
+        loop {
+            utils::skip_lone_image_markers(&mut cursor)?;
+            if cursor.position() >= records_end {
+                break;
+            }
             let empty_keychain = &RefCell::new(Keychain::empty());
-            let record = match Record::read_args(
+            let record = match Record::read(
                 &mut cursor,
-                binrw::args! {
-                    version: self.version,
-                    keychain: empty_keychain
-                },
+                self.version,
+                self.details.product_type,
+                empty_keychain,
             ) {
                 Ok(record) => record,
                 Err(_) => break,
@@ -340,10 +427,34 @@ impl DJILog {
         Ok(keychain_request)
     }
 
+    /// The keychains requests to send to the DJI API, in order: the first one with the department
+    /// of the log, then one with each department of the DJI apps (DJI Fly, DJI GO and DJI Pilot)
+    /// that the first one doesn't use. The DJI API rejects the department of some logs, written by
+    /// apps built on the DJI Mobile SDK, with an error for which
+    /// [`Error::is_department_rejected`] is true: the next request is then tried.
+    ///
+    /// For logs before version 13, returns a single default request.
+    pub fn keychains_requests(&self) -> Result<Vec<KeychainsRequest>> {
+        let request = self.keychains_request()?;
+        if self.version < 13 {
+            return Ok(vec![request]);
+        }
+        let fallbacks = [Department::DJIFly, Department::DJIGO, Department::DJIPilot]
+            .map(u8::from)
+            .into_iter()
+            .filter(|department| *department != request.department)
+            .map(|department| KeychainsRequest {
+                department,
+                ..request.clone()
+            })
+            .collect::<Vec<_>>();
+        Ok([vec![request], fallbacks].concat())
+    }
+
     /// Fetches keychains using the provided API key.
     ///
-    /// This function first creates a `KeychainRequest` using the `keychain_request()` method,
-    /// then uses that request to fetch the actual keychains from the DJI API.
+    /// This function sends the requests of [`DJILog::keychains_requests`] to the DJI API, one
+    /// after the other while the department is rejected.
     /// Keychains are required to decode records for logs with a version greater than or equal to 13.
     ///
     /// # Arguments
@@ -357,18 +468,24 @@ impl DJILog {
     ///
     #[cfg(not(target_arch = "wasm32"))]
     pub fn fetch_keychains(&self, api_key: &str) -> Result<Vec<Vec<KeychainFeaturePoint>>> {
-        if self.version >= 13 {
-            self.keychains_request()?.fetch(api_key, None)
-        } else {
-            Ok(Vec::new())
+        if self.version < 13 {
+            return Ok(Vec::new());
         }
+        let mut result = Err(Error::ApiError("No keychains request".to_owned()));
+        for request in self.keychains_requests()? {
+            result = request.fetch(api_key, None);
+            if !result.as_ref().is_err_and(Error::is_department_rejected) {
+                break;
+            }
+        }
+        result
     }
 
     /// Fetches keychains asynchronously using the provided API key.
     /// Available on wasm and native behind the `native-async` feature.
     ///
-    /// This function first creates a `KeychainRequest` using the `keychain_request()` method,
-    /// then uses that request to asynchronously fetch the actual keychains from the DJI API.
+    /// This function sends the requests of [`DJILog::keychains_requests`] to the DJI API, one
+    /// after the other while the department is rejected.
     /// Keychains are required to decode records for logs with a version greater than or equal to 13.
     ///
     /// # Arguments
@@ -385,11 +502,17 @@ impl DJILog {
         &self,
         api_key: &str,
     ) -> Result<Vec<Vec<KeychainFeaturePoint>>> {
-        if self.version >= 13 {
-            self.keychains_request()?.fetch_async(api_key, None).await
-        } else {
-            Ok(Vec::new())
+        if self.version < 13 {
+            return Ok(Vec::new());
         }
+        let mut result = Err(Error::ApiError("No keychains request".to_owned()));
+        for request in self.keychains_requests()? {
+            result = request.fetch_async(api_key, None).await;
+            if !result.as_ref().is_err_and(Error::is_department_rejected) {
+                break;
+            }
+        }
+        result
     }
 
     /// Retrieves the parsed raw records from the DJI log.
@@ -412,6 +535,20 @@ impl DJILog {
         &self,
         keychains: Option<Vec<Vec<KeychainFeaturePoint>>>,
     ) -> Result<Vec<Record>> {
+        Ok(self.records_iter(keychains)?.collect())
+    }
+
+    /// Iterates over the raw records of the DJI log, decoding each record when it is reached.
+    ///
+    /// Same records as [`DJILog::records`], without keeping them all in memory.
+    ///
+    /// # Arguments
+    ///
+    /// * `keychains` - The keychains of the log, required for encrypted logs (versions >= 13).
+    pub fn records_iter(
+        &self,
+        keychains: Option<Vec<Vec<KeychainFeaturePoint>>>,
+    ) -> Result<Records<'_>> {
         if self.version >= 13 && keychains.is_none() {
             return Err(Error::KeychainRequired);
         }
@@ -419,39 +556,23 @@ impl DJILog {
         let mut keychains = VecDeque::from(match keychains {
             Some(keychains) => keychains
                 .iter()
-                .map(Keychain::from_feature_points)
-                .collect(),
+                .map(|keychain| Keychain::from_feature_points(keychain))
+                .collect::<Result<Vec<_>>>()?,
             None => Vec::new(),
         });
 
-        let mut cursor = Cursor::new(&self.inner);
+        let mut cursor = Cursor::new(self.inner.as_slice());
         cursor.set_position(self.prefix.records_offset());
+        let keychain = RefCell::new(keychains.pop_front().unwrap_or(Keychain::empty()));
 
-        let mut keychain = RefCell::new(keychains.pop_front().unwrap_or(Keychain::empty()));
-
-        let mut records = Vec::new();
-
-        while cursor.position() < self.prefix.records_end_offset(self.inner.len() as u64) {
-            // decode record
-            let record = match Record::read_args(
-                &mut cursor,
-                binrw::args! {
-                    version: self.version,
-                    keychain: &keychain
-                },
-            ) {
-                Ok(record) => record,
-                Err(_) => break,
-            };
-
-            if let Record::KeyStorageRecover(_) = record {
-                keychain = RefCell::new(keychains.pop_front().unwrap_or(Keychain::empty()));
-            }
-
-            records.push(record);
-        }
-
-        Ok(records)
+        Ok(Records {
+            log: self,
+            cursor,
+            keychains,
+            keychain,
+            records_end: self.prefix.records_end_offset(self.inner.len() as u64),
+            is_done: false,
+        })
     }
 
     /// Retrieves the normalized frames from the DJI log.
@@ -483,7 +604,102 @@ impl DJILog {
     /// versions, simplifying data analysis and interpretation.
     ///
     pub fn frames(&self, keychains: Option<Vec<Vec<KeychainFeaturePoint>>>) -> Result<Vec<Frame>> {
-        let records = self.records(keychains)?;
-        Ok(records_to_frames(records, self.details.clone()))
+        Ok(self.frames_iter(keychains)?.collect())
+    }
+
+    /// Iterates over the normalized frames of the DJI log, building each frame from the records
+    /// when it is reached.
+    ///
+    /// Same frames as [`DJILog::frames`], without keeping all the records and frames in memory.
+    ///
+    /// # Arguments
+    ///
+    /// * `keychains` - The keychains of the log, required for encrypted logs (versions >= 13).
+    pub fn frames_iter(
+        &self,
+        keychains: Option<Vec<Vec<KeychainFeaturePoint>>>,
+    ) -> Result<Frames<Records<'_>>> {
+        Ok(Frames::new(
+            self.records_iter(keychains)?,
+            self.details.clone(),
+        ))
+    }
+}
+
+/// Whether the details of a log before version 12 are where its prefix says: they start with the
+/// address and end with a fixed checksum
+fn has_details(bytes: &[u8], prefix: &Prefix) -> bool {
+    let detail_offset = prefix.detail_offset();
+    detail_offset >= prefix.records_offset()
+        && usize::try_from(detail_offset)
+            .ok()
+            .and_then(|offset| bytes.get(offset.checked_add(87)?..offset.checked_add(91)?))
+            .is_some_and(|checksum| checksum == DETAIL_INFO_CHECKSUM.to_le_bytes())
+}
+
+/// First Recover record of a log without keychains, read up to the end of the file
+fn first_recover(bytes: &[u8], prefix: &Prefix, version: u8) -> Option<Recover> {
+    let mut cursor = Cursor::new(bytes);
+    cursor.set_position(prefix.records_offset());
+    let keychain = RefCell::new(Keychain::empty());
+    loop {
+        utils::skip_lone_image_markers(&mut cursor).ok()?;
+        if cursor.position() >= bytes.len() as u64 {
+            return None;
+        }
+        match Record::read(&mut cursor, version, ProductType::None, &keychain).ok()? {
+            Record::Recover(recover) => return Some(recover),
+            _ => continue,
+        }
+    }
+}
+
+/// Iterator over the records of a DJI log, see [`DJILog::records_iter`].
+pub struct Records<'a> {
+    log: &'a DJILog,
+    cursor: Cursor<&'a [u8]>,
+    /// Keychains of the next parts of the log, each starting with a `KeyStorageRecover` record
+    keychains: VecDeque<Keychain>,
+    keychain: RefCell<Keychain>,
+    records_end: u64,
+    is_done: bool,
+}
+
+impl Iterator for Records<'_> {
+    type Item = Record;
+
+    fn next(&mut self) -> Option<Record> {
+        if self.is_done {
+            return None;
+        }
+        let at_end = utils::skip_lone_image_markers(&mut self.cursor).is_err()
+            || self.cursor.position() >= self.records_end;
+        if at_end {
+            self.is_done = true;
+            return None;
+        }
+
+        let position = self.cursor.position();
+        match Record::read(
+            &mut self.cursor,
+            self.log.version,
+            self.log.details.product_type,
+            &self.keychain,
+        ) {
+            Ok(record) => {
+                if let Record::KeyStorageRecover(_) = record {
+                    self.keychain =
+                        RefCell::new(self.keychains.pop_front().unwrap_or(Keychain::empty()));
+                }
+                Some(record)
+            }
+            Err(_) => {
+                // A record cut off at the end of a truncated log: its data is kept as invalid
+                self.is_done = true;
+                let end = (self.records_end as usize).min(self.log.inner.len());
+                let rest = self.log.inner.get(position as usize..end)?;
+                (!rest.is_empty()).then(|| Record::Invalid(rest.to_vec()))
+            }
+        }
     }
 }

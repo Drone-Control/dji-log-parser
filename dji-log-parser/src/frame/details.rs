@@ -2,8 +2,9 @@ use serde::Serialize;
 #[cfg(target_arch = "wasm32")]
 use tsify_next::Tsify;
 
-use crate::layout::details::Details;
-use crate::layout::details::Platform;
+use chrono::{DateTime, Utc};
+
+use crate::layout::details::{Details, Platform, ProductType};
 
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -11,7 +12,8 @@ use crate::layout::details::Platform;
 pub struct FrameDetails {
     /// Total flight time in seconds
     pub total_time: f32,
-    /// Total distance flown in meters
+    /// Total distance flown in meters, as recorded by the app: `osd.mileage` of the last frame is
+    /// computed from the positions
     pub total_distance: f32,
     /// Maximum height reached during the flight in meters
     pub max_height: f32,
@@ -19,7 +21,8 @@ pub struct FrameDetails {
     pub max_horizontal_speed: f32,
     /// Maximum vertical speed reached during the flight in meters per second
     pub max_vertical_speed: f32,
-    /// Number of photos taken during the flight
+    /// Number of photos taken during the flight, 0 in the logs of DJI Fly: the frames with
+    /// `camera.isPhoto` count them
     pub photo_num: i32,
     /// Total video recording time in seconds
     pub video_time: i64,
@@ -35,6 +38,11 @@ pub struct FrameDetails {
     pub app_platform: Platform,
     /// Version of the app used
     pub app_version: String,
+    /// Start time of the log, none in the oldest logs which don't record it
+    #[cfg_attr(target_arch = "wasm32", tsify(optional, type = "string"))]
+    pub start_time: Option<DateTime<Utc>>,
+    /// Model of the aircraft
+    pub product_type: ProductType,
 }
 
 impl From<Details> for FrameDetails {
@@ -53,6 +61,8 @@ impl From<Details> for FrameDetails {
             rc_sn: value.rc_sn.clone(),
             app_platform: value.app_platform.clone(),
             app_version: value.app_version.clone(),
+            start_time: (value.start_time.timestamp() != 0).then_some(value.start_time),
+            product_type: value.product_type,
         }
     }
 }

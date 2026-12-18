@@ -1,23 +1,30 @@
 use binrw::binread;
 use chrono::{DateTime, Utc};
+use num_enum::FromPrimitive;
 use serde::Serialize;
 use std::io::SeekFrom;
 #[cfg(target_arch = "wasm32")]
 use tsify_next::Tsify;
 
+use crate::record::recover::Recover;
+use crate::utils::c_string;
+
+/// Value of `detail_info_checksum` in the details of the logs before version 12, at byte 87
+pub(crate) const DETAIL_INFO_CHECKSUM: i32 = 12345;
+
 #[binread]
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 #[br(little, import(version: u8))]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 pub struct Details {
-    #[br(count=20, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string())]
+    #[br(count=20, map = c_string)]
     pub sub_street: String,
-    #[br(count=20, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string())]
+    #[br(count=20, map = c_string)]
     pub street: String,
-    #[br(count=20, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string())]
+    #[br(count=20, map = c_string)]
     pub city: String,
-    #[br(count=20, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string())]
+    #[br(count=20, map = c_string)]
     pub area: String,
     pub is_favorite: u8,
     pub is_new: u8,
@@ -31,7 +38,8 @@ pub struct Details {
     pub longitude: f64,
     /// degrees
     pub latitude: f64,
-    /// meters
+    /// meters, recorded in kilometers in version 14
+    #[br(map = |x: f32| if version >= 14 { x * 1000.0 } else { x })]
     pub total_distance: f32,
     /// seconds
     #[br(map = |x: i32| x as f64 / 1000.0)]
@@ -42,6 +50,7 @@ pub struct Details {
     pub max_horizontal_speed: f32,
     /// meters / seconds
     pub max_vertical_speed: f32,
+    /// Number of photos taken during the flight, 0 in the logs of DJI Fly
     pub capture_num: i32,
     pub video_time: i64,
     pub moment_pic_image_buffer_len: [i32; 4],
@@ -56,7 +65,11 @@ pub struct Details {
     _analysis_offset: i64,
     #[br(temp)]
     _user_api_center_id_md5: [u8; 16],
-    #[br(seek_before = if version <= 5 { SeekFrom::Start(352) } else { SeekFrom::Current(0) })]
+    /// meters, the barometric altitude of the home point
+    #[br(
+        seek_before = if version <= 5 { SeekFrom::Start(352) } else { SeekFrom::Current(0) },
+        map = |x: f32| x / 10.0
+    )]
     pub take_off_altitude: f32,
     #[br(
         seek_before = if version <= 5 { SeekFrom::Start(277) } else { SeekFrom::Current(0) },
@@ -67,20 +80,20 @@ pub struct Details {
     _activation_timestamp: i64,
     #[br(
         seek_before = if version <= 5 { SeekFrom::Start(278) } else { SeekFrom::Current(0) },
-        count = if version <= 5 { 24 } else { 32 }, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string()
+        count = if version <= 5 { 24 } else { 32 }, map = c_string
     )]
     pub aircraft_name: String,
     #[br(
         seek_before = if version <= 5 { SeekFrom::Start(267) } else { SeekFrom::Current(0) },
-        count = if version <= 5 { 10 } else { 16 }, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string()
+        count = if version <= 5 { 10 } else { 16 }, map = c_string
     )]
     pub aircraft_sn: String,
     #[br(
         seek_before = if version <= 5 { SeekFrom::Start(318) } else { SeekFrom::Current(0) },
-        count = if version <= 5 { 10 } else { 16 }, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string()
+        count = if version <= 5 { 10 } else { 16 }, map = c_string
     )]
     pub camera_sn: String,
-    #[br(count = if version <= 5 { 10 } else { 16 }, map = |s: Vec<u8>| String::from_utf8_lossy(&s).trim_end_matches('\0').to_string())]
+    #[br(count = if version <= 5 { 10 } else { 16 }, map = c_string)]
     pub rc_sn: String,
     #[br(count = if version <= 5 { 10 } else { 16 })]
     #[br(temp)]
@@ -93,139 +106,114 @@ pub struct Details {
     pub app_version: String,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Default, Copy)]
+#[derive(FromPrimitive, Serialize, Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[repr(u8)]
 pub enum ProductType {
-    #[default]
-    None,
-    Inspire1,
-    Phantom3Standard,
-    Phantom3Advanced,
-    Phantom3Pro,
-    OSMO,
-    Matrice100,
-    Phantom4,
-    LB2,
-    Inspire1Pro,
-    A3,
-    Matrice600,
-    Phantom34K,
-    MavicPro,
-    ZenmuseXT,
-    Inspire1RAW,
-    A2,
-    Inspire2,
-    OSMOPro,
-    OSMORaw,
-    OSMOPlus,
-    Mavic,
-    OSMOMobile,
-    OrangeCV600,
-    Phantom4Pro,
-    N3FC,
-    Spark,
-    Matrice600Pro,
-    Phantom4Advanced,
-    Phantom3SE,
-    AG405,
-    Matrice200,
-    Matrice210,
-    Matrice210RTK,
-    MavicAir,
-    Mavic2,
-    Phantom4ProV2,
-    Phantom4RTK,
-    Phantom4Multispectral,
-    Mavic2Enterprise,
-    MavicMini,
-    Matrice200V2,
-    Matrice210V2,
-    Matrice210RTKV2,
-    MavicAir2,
-    Matrice300RTK,
-    FPV,
-    MavicAir2S,
-    Mini2,
-    Mavic3,
-    MiniSE,
-    Mini3Pro,
-    Mavic3Pro,
-    Mini2SE,
-    Matrice30,
-    Mavic3Enterprise,
-    Avata,
-    Mini4Pro,
-    Avata2,
-    Matrice350RTK,
+    None = 0,
+    Inspire1 = 1,
+    Phantom3Standard = 2,
+    Phantom3Advanced = 3,
+    Phantom3Pro = 4,
+    OSMO = 5,
+    Matrice100 = 6,
+    Phantom4 = 7,
+    LB2 = 8,
+    Inspire1Pro = 9,
+    A3 = 10,
+    Matrice600 = 11,
+    Phantom34K = 12,
+    MavicPro = 13,
+    ZenmuseXT = 14,
+    Inspire1RAW = 15,
+    A2 = 16,
+    Inspire2 = 17,
+    OSMOPro = 18,
+    OSMORaw = 19,
+    OSMOPlus = 20,
+    Mavic = 21,
+    OSMOMobile = 22,
+    OrangeCV600 = 23,
+    Phantom4Pro = 24,
+    N3FC = 25,
+    Spark = 26,
+    Matrice600Pro = 27,
+    Phantom4Advanced = 28,
+    Phantom3SE = 29,
+    AG405 = 30,
+    Matrice200 = 31,
+    Matrice210 = 33,
+    Matrice210RTK = 34,
+    MavicAir = 38,
+    Mavic2 = 42,
+    Phantom4ProV2 = 44,
+    Phantom4RTK = 46,
+    Phantom4Multispectral = 57,
+    Mavic2Enterprise = 58,
+    MavicMini = 59,
+    Matrice200V2 = 60,
+    Matrice210V2 = 61,
+    Matrice210RTKV2 = 62,
+    MavicAir2 = 67,
+    Matrice300RTK = 70,
+    FPV = 73,
+    MavicAir2S = 75,
+    Mini2 = 76,
+    Mavic3 = 77,
+    MiniSE = 96,
+    Mini3Pro = 103,
+    Mavic3Pro = 111,
+    Mini3 = 112,
+    Mini2SE = 113,
+    Matrice30 = 116,
+    Mavic3Enterprise = 118,
+    Avata = 121,
+    Mini4Pro = 126,
+    Mavic4Pro = 137,
+    Mini5Pro = 139,
+    /// Matrice 4E and 4T
+    Matrice4 = 150,
+    Avata2 = 152,
+    Neo2 = 158,
+    LitoX1 = 165,
+    Matrice350RTK = 170,
+    /// Matrice 4D and 4TD
+    Matrice4D = 178,
+    Matrice400 = 181,
+    Neo = 182,
+    Flip = 183,
+    Air3S = 185,
     #[serde(untagged)]
+    #[num_enum(catch_all)]
     Unknown(u8),
 }
 
-impl From<u8> for ProductType {
-    fn from(num: u8) -> Self {
-        match num {
-            0 => ProductType::None,
-            1 => ProductType::Inspire1,
-            2 => ProductType::Phantom3Standard,
-            3 => ProductType::Phantom3Advanced,
-            4 => ProductType::Phantom3Pro,
-            5 => ProductType::OSMO,
-            6 => ProductType::Matrice100,
-            7 => ProductType::Phantom4,
-            8 => ProductType::LB2,
-            9 => ProductType::Inspire1Pro,
-            10 => ProductType::A3,
-            11 => ProductType::Matrice600,
-            12 => ProductType::Phantom34K,
-            13 => ProductType::MavicPro,
-            14 => ProductType::ZenmuseXT,
-            15 => ProductType::Inspire1RAW,
-            16 => ProductType::A2,
-            17 => ProductType::Inspire2,
-            18 => ProductType::OSMOPro,
-            19 => ProductType::OSMORaw,
-            20 => ProductType::OSMOPlus,
-            21 => ProductType::Mavic,
-            22 => ProductType::OSMOMobile,
-            23 => ProductType::OrangeCV600,
-            24 => ProductType::Phantom4Pro,
-            25 => ProductType::N3FC,
-            26 => ProductType::Spark,
-            27 => ProductType::Matrice600Pro,
-            28 => ProductType::Phantom4Advanced,
-            29 => ProductType::Phantom3SE,
-            30 => ProductType::AG405,
-            31 => ProductType::Matrice200,
-            33 => ProductType::Matrice210,
-            34 => ProductType::Matrice210RTK,
-            38 => ProductType::MavicAir,
-            42 => ProductType::Mavic2,
-            44 => ProductType::Phantom4ProV2,
-            46 => ProductType::Phantom4RTK,
-            57 => ProductType::Phantom4Multispectral,
-            58 => ProductType::Mavic2Enterprise,
-            59 => ProductType::MavicMini,
-            60 => ProductType::Matrice200V2,
-            61 => ProductType::Matrice210V2,
-            62 => ProductType::Matrice210RTKV2,
-            67 => ProductType::MavicAir2,
-            70 => ProductType::Matrice300RTK,
-            73 => ProductType::FPV,
-            75 => ProductType::MavicAir2S,
-            76 => ProductType::Mini2,
-            77 => ProductType::Mavic3,
-            96 => ProductType::MiniSE,
-            103 => ProductType::Mini3Pro,
-            111 => ProductType::Mavic3Pro,
-            113 => ProductType::Mini2SE,
-            116 => ProductType::Matrice30,
-            118 => ProductType::Mavic3Enterprise,
-            121 => ProductType::Avata,
-            126 => ProductType::Mini4Pro,
-            152 => ProductType::Avata2,
-            170 => ProductType::Matrice350RTK,
-            _ => ProductType::Unknown(num),
+impl Details {
+    /// Details of a log without them, from its first Recover record: without the address, the
+    /// totals and the start time
+    pub(crate) fn from_recover(recover: Option<Recover>) -> Self {
+        let Some(recover) = recover else {
+            return Self::default();
+        };
+        Details {
+            product_type: recover.product_type,
+            app_platform: recover.app_platform,
+            app_version: recover.app_version,
+            aircraft_name: recover.aircraft_name,
+            aircraft_sn: recover.aircraft_sn,
+            camera_sn: recover.camera_sn,
+            rc_sn: recover.rc_sn,
+            battery_sn: recover.battery_sn,
+            ..Self::default()
         }
+    }
+}
+
+// Not derived: num_enum reserves `#[default]` and it conflicts with `catch_all`
+#[allow(clippy::derivable_impls)]
+impl Default for ProductType {
+    fn default() -> Self {
+        ProductType::None
     }
 }
 
@@ -273,12 +261,23 @@ impl ProductType {
             ProductType::Mini3Pro => 2,
             ProductType::Mavic3Pro => 4,
             ProductType::Mini2SE => 2,
+            ProductType::Mini3 => 2,
             ProductType::Matrice30 => 6,
             ProductType::Mavic3Enterprise => 4,
             ProductType::Avata => 5,
             ProductType::Mini4Pro => 2,
+            ProductType::Mini5Pro => 2,
+            ProductType::Matrice4 => 4,
             ProductType::Avata2 => 4,
             ProductType::Matrice350RTK => 12,
+            ProductType::Matrice4D => 6,
+            ProductType::Neo => 2,
+            ProductType::Flip => 2,
+            ProductType::Mavic4Pro => 4,
+            ProductType::Neo2 => 2,
+            ProductType::LitoX1 => 2,
+            ProductType::Matrice400 => 13,
+            ProductType::Air3S => 4,
             _ => 4,
         }
     }
@@ -326,48 +325,53 @@ impl ProductType {
             ProductType::Mini3Pro => 1,
             ProductType::Mavic3Pro => 1,
             ProductType::Mini2SE => 1,
+            ProductType::Mini3 => 1,
             ProductType::Matrice30 => 2,
             ProductType::Mavic3Enterprise => 1,
             ProductType::Avata => 1,
             ProductType::Mini4Pro => 1,
+            ProductType::Mini5Pro => 1,
+            ProductType::Matrice4 => 1,
             ProductType::Avata2 => 1,
             ProductType::Matrice350RTK => 2,
+            ProductType::Matrice4D => 1,
+            ProductType::Neo => 1,
+            ProductType::Flip => 1,
+            ProductType::Mavic4Pro => 1,
+            ProductType::Neo2 => 1,
+            ProductType::LitoX1 => 1,
+            ProductType::Matrice400 => 1,
+            ProductType::Air3S => 1,
             _ => 1,
         }
     }
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(FromPrimitive, Serialize, Debug, Clone, PartialEq)]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
+#[repr(u8)]
 pub enum Platform {
-    IOS,
-    Android,
-    DJIFly,
-    Windows,
-    Mac,
-    Linux,
+    IOS = 1,
+    Android = 2,
+    DJIFly = 6,
+    Windows = 10,
+    Mac = 11,
+    Linux = 12,
     #[serde(untagged)]
+    #[num_enum(catch_all)]
     Unknown(u8),
 }
 
-impl From<u8> for Platform {
-    fn from(num: u8) -> Self {
-        match num {
-            1 => Platform::IOS,
-            2 => Platform::Android,
-            6 => Platform::DJIFly,
-            10 => Platform::Windows,
-            11 => Platform::Mac,
-            12 => Platform::Linux,
-            _ => Platform::Unknown(num),
-        }
+impl Default for Platform {
+    fn default() -> Self {
+        Platform::Unknown(0)
     }
 }
 
 /// Decode the battery serial number from raw bytes, choosing the method based on model:
 /// - For Inspire1/Pro/RAW, interpret the low nibble of each byte as a BCD digit,
 ///   reverse the sequence, and trim leading `'0'`.
-/// - Otherwise, treat the bytes as a UTF-8, null-terminated string.
+/// - Otherwise, read the bytes as a string ending at the first `\0`.
 ///
 pub fn parse_battery_sn(product_type: ProductType, buf: Vec<u8>) -> String {
     const BCD_PRODUCTS: [ProductType; 3] = [
@@ -379,7 +383,7 @@ pub fn parse_battery_sn(product_type: ProductType, buf: Vec<u8>) -> String {
     if BCD_PRODUCTS.contains(&product_type) {
         decode_reversed_bcd_battery_sn(buf)
     } else {
-        String::from_utf8_lossy(&buf).trim_end_matches('\0').to_string()
+        c_string(buf)
     }
 }
 

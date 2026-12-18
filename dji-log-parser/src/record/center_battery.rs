@@ -8,7 +8,7 @@ use crate::utils::sub_byte_field;
 #[binread]
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-#[br(little, import { version: u8 })]
+#[br(little, import { length: u16 })]
 #[cfg_attr(target_arch = "wasm32", derive(Tsify))]
 pub struct CenterBattery {
     pub relative_capacity: u8,
@@ -37,16 +37,18 @@ pub struct CenterBattery {
 
     pub serial_number: u16,
     pub product_date: u16,
-    #[br(if(version >=8), map = |x: u16| x as f32 / 10.0 - 273.15)]
+    /// °C. 0 in a record too short to have it: the length of the record tells, not the version of
+    /// the log
+    #[br(if(length >= 34), map = |x: u16| x as f32 / 10.0 - 273.15)]
     pub temperature: f32,
-    #[br(if(version >=8))]
+    #[br(if(length >= 35))]
     pub connect_state: u8,
-    #[br(if(version >=8))]
+    #[br(if(length >= 37))]
     pub sum_learn_count: u16,
-    #[br(if(version >=8))]
+    #[br(if(length >= 39))]
     pub latest_learn_cycle: u16,
 
-    #[br(if(version >=8), temp)]
+    #[br(if(length >= 40), temp)]
     _bitpack1: u8,
     #[br(calc(sub_byte_field(_bitpack1, 0x01) == 1))]
     pub battery_on_charge: bool,

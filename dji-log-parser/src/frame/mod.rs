@@ -1,9 +1,13 @@
 use serde::Serialize;
+use std::borrow::Borrow;
 #[cfg(target_arch = "wasm32")]
 use tsify_next::Tsify;
 
 use crate::layout::details::Details;
-use crate::record::osd::{AppCommand, GroundOrSky};
+use crate::record::adsb_flight_data::ADSBAircraft;
+use crate::record::aircraft_info::{AircraftInfo, AircraftInfoMessage};
+use crate::record::flight_controller_common_osd_field::FlightControllerCommonOSDField;
+use crate::record::osd::{AppCommand, FlightMode, GroundOrSky, OSD};
 use crate::record::smart_battery_group::SmartBatteryGroup;
 use crate::record::Record;
 use crate::utils::append_message;
@@ -13,22 +17,36 @@ mod battery;
 mod camera;
 mod custom;
 mod details;
+mod firmware;
 mod gimbal;
 mod home;
 mod osd;
+mod photos;
 mod rc;
 mod recover;
+mod rtk;
+mod serial;
+mod time;
+mod vision;
 
 pub use app::FrameApp;
-pub use battery::FrameBattery;
+use battery::valid_life;
+pub use battery::{FrameBattery, FrameBatteryPack};
 pub use camera::FrameCamera;
 pub use custom::FrameCustom;
 pub use details::FrameDetails;
+pub use firmware::FrameFirmware;
 pub use gimbal::FrameGimbal;
 pub use home::FrameHome;
 pub use osd::FrameOSD;
+use photos::{Photo, PhotoCounter};
 pub use rc::FrameRC;
+use rc::{normalized_stick, signal_percent};
 pub use recover::FrameRecover;
+pub use rtk::FrameRTK;
+pub use serial::FrameSerial;
+use time::FrameTimer;
+pub use vision::FrameVision;
 
 /// Represents a normalized frame of data from a DJI log.
 ///
@@ -45,10 +63,22 @@ pub struct Frame {
     pub gimbal: FrameGimbal,
     pub camera: FrameCamera,
     pub rc: FrameRC,
+    /// Values of all batteries: their total on drones with several batteries
     pub battery: FrameBattery,
+    /// First battery of the drones with several batteries
+    pub battery1: FrameBatteryPack,
+    /// Second battery of the drones with several batteries
+    pub battery2: FrameBatteryPack,
     pub home: FrameHome,
     pub recover: FrameRecover,
     pub app: FrameApp,
+    pub vision: FrameVision,
+    pub rtk: FrameRTK,
+    pub serial: FrameSerial,
+    pub firmware: FrameFirmware,
+    /// Manned aircraft received by ADS-B, from the record read in this frame: empty in the frames
+    /// without one, as most of them (about one record per second)
+    pub adsb: Vec<ADSBAircraft>,
 }
 
 impl Frame {
@@ -59,8 +89,10 @@ impl Frame {
     ///
     fn reset(&mut self) {
         self.camera.is_photo = bool::default();
+        self.camera.continues_series = false;
         self.app.tip = String::default();
         self.app.warn = String::default();
+        self.adsb.clear();
 
         if self.battery.is_cell_voltage_estimated {
             self.battery.cell_voltages.fill(0.0);
@@ -74,6 +106,24 @@ impl Frame {
     /// attributes have been set or modified.
     ///
     fn finalize(&mut self) {
+        self.osd.altitude = self.osd.height + self.home.altitude;
+
+        self.home.distance = if has_position(self.osd.latitude, self.osd.longitude)
+            && has_position(self.home.latitude, self.home.longitude)
+        {
+            distance(
+                self.osd.latitude,
+                self.osd.longitude,
+                self.home.latitude,
+                self.home.longitude,
+            ) as f32
+        } else {
+            0.0
+        };
+        if self.home.distance_max < self.home.distance {
+            self.home.distance_max = self.home.distance;
+        }
+
         if self.osd.height_max < self.osd.height {
             self.osd.height_max = self.osd.height;
         }
@@ -85,6 +135,9 @@ impl Frame {
         }
         if self.osd.z_speed_max < self.osd.z_speed {
             self.osd.z_speed_max = self.osd.z_speed;
+        }
+        if self.osd.h_speed_max < self.osd.h_speed {
+            self.osd.h_speed_max = self.osd.h_speed;
         }
 
         if let Some(first_cell) = self.battery.cell_voltages.first() {
@@ -139,42 +192,183 @@ impl Frame {
 /// to work with.
 ///
 /// # Arguments
-/// - `records`: A vector of `Record` objects representing the raw log data.
+/// - `records`: The `Record` objects representing the raw log data, owned or borrowed
+///   (e.g. `Vec<Record>` or `&[Record]`), so that records can be kept after conversion.
 ///
 /// # Returns
 /// - `Vec<Frame>`: A vector of `Frame` objects representing the normalized log data.
 ///   Each `Frame` corresponds to one or more `Record` objects, depending on the
 ///   specific normalization logic.
 ///
-pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
-    let mut frames = Vec::new();
-    let mut frame = Frame {
-        battery: FrameBattery {
-            cell_num: details.product_type.battery_cell_num(),
-            cell_voltages: vec![0.0; details.product_type.battery_cell_num() as usize],
-            is_cell_voltage_estimated: true,
-            ..FrameBattery::default()
-        },
-        ..Frame::default()
-    };
+pub fn records_to_frames<I>(records: I, details: Details) -> Vec<Frame>
+where
+    I: IntoIterator,
+    I::Item: Borrow<Record>,
+{
+    Frames::new(records.into_iter(), details).collect()
+}
 
-    let mut frame_index = 0;
+/// Iterator over the frames built from records, see
+/// [`DJILog::frames_iter`](crate::DJILog::frames_iter).
+pub struct Frames<I> {
+    records: I,
+    /// None once the last frame is returned
+    builder: Option<FrameBuilder>,
+    timer: FrameTimer,
+}
 
-    for record in records {
+impl<I> Frames<I> {
+    pub(crate) fn new(records: I, details: Details) -> Self {
+        Frames {
+            records,
+            builder: Some(FrameBuilder::new(&details)),
+            timer: FrameTimer::default(),
+        }
+    }
+}
+
+impl<I> Frames<I>
+where
+    I: Iterator,
+    I::Item: Borrow<Record>,
+{
+    /// Builds the next frame from the records, without its time
+    fn build(&mut self) -> Option<Frame> {
+        let builder = self.builder.as_mut()?;
+        for record in self.records.by_ref() {
+            if let Some(frame) = builder.push(record.borrow()) {
+                return Some(frame);
+            }
+        }
+        self.builder.take()?.finish()
+    }
+}
+
+impl<I> Iterator for Frames<I>
+where
+    I: Iterator,
+    I::Item: Borrow<Record>,
+{
+    type Item = Frame;
+
+    fn next(&mut self) -> Option<Frame> {
+        let mut frame = self.build()?;
+        self.timer.set_time(&mut frame);
+        Some(frame)
+    }
+}
+
+/// Builds the frames from the records, one record at a time.
+struct FrameBuilder {
+    frame: Frame,
+    frame_index: usize,
+    /// On drones with several batteries, the battery of index 0 is the total of all batteries
+    has_total_battery: bool,
+    /// Whether a battery record with the current in amperes was read: the current of the
+    /// SmartBattery records is only used without them
+    has_battery_current: bool,
+    /// Finds the photos in the camera and Custom records
+    photos: PhotoCounter,
+    /// Whether a camera record was read: the Custom records give the video recording without them
+    has_camera_record: bool,
+    /// Whether a Custom record was read: the frames before have no date
+    has_custom_record: bool,
+    /// Altitude of the home point from the GNSS, more precise than the one of the home records,
+    /// which comes from the barometer
+    home_altitude: Option<f32>,
+    /// Height of the geoid above the ellipsoid at the home point
+    geoid_height: Option<f32>,
+    /// Previous OSD record: position, flight time and horizontal speed
+    previous_osd: Option<(f64, f64, f32, f32)>,
+    /// Flight time of the previous OSD record
+    previous_fly_time: Option<f32>,
+    /// Distance traveled, in meters
+    mileage: f64,
+    /// Bearing between the last two different positions
+    direction_of_travel: Option<f32>,
+    /// Serial numbers of the serial number records
+    serials: FrameSerial,
+    /// Serial numbers of the details and of the recover records, used for the components without
+    /// serial number records
+    fallback_serials: FrameSerial,
+}
+
+impl FrameBuilder {
+    fn new(details: &Details) -> Self {
+        FrameBuilder {
+            frame: Frame {
+                battery: FrameBattery {
+                    cell_num: details.product_type.battery_cell_num(),
+                    cell_voltages: vec![0.0; details.product_type.battery_cell_num() as usize],
+                    is_cell_voltage_estimated: true,
+                    ..FrameBattery::default()
+                },
+                serial: FrameSerial::from_details(details),
+                ..Frame::default()
+            },
+            frame_index: 0,
+            has_total_battery: false,
+            has_battery_current: false,
+            photos: PhotoCounter::default(),
+            has_camera_record: false,
+            has_custom_record: false,
+            home_altitude: None,
+            geoid_height: None,
+            previous_osd: None,
+            previous_fly_time: None,
+            mileage: 0.0,
+            direction_of_travel: None,
+            serials: FrameSerial::default(),
+            fallback_serials: FrameSerial::from_details(details),
+        }
+    }
+
+    /// Adds a record to the current frame. Returns the previous frame when an OSD record starts a
+    /// new one.
+    fn push(&mut self, record: &Record) -> Option<Frame> {
+        let mut completed = None;
+        let frame = &mut self.frame;
         match record {
             Record::OSD(osd) => {
-                if frame_index > 0 {
+                // An OSD record with the flight time of the previous one, in tenths of a second,
+                // updates its frame instead of starting a new one. The Mavic 4 Pro writes an extra
+                // record about 25 ms after every other one, some apps write each record twice
+                // (Mavic 2 Enterprise in version 8), or write the last one again when the next one
+                // is late. Logs without flight time (A2 flight controller) keep all their records,
+                // but those before the first Custom record: without a date either, the frames would
+                // have the same time as the next one, out of reach (two OSD records at 0.0 s before
+                // the first Custom record of Mavic 2 Enterprise logs).
+                let is_same_time = self.previous_fly_time == Some(osd.fly_time)
+                    && (osd.fly_time > 0.0 || !self.has_custom_record);
+                self.previous_fly_time = Some(osd.fly_time);
+
+                if self.frame_index > 0 && !is_same_time {
                     frame.finalize();
-                    frames.push(frame.clone());
+                    completed = Some(frame.clone());
                     frame.reset();
+                    if let Some(photo) = self.photos.take() {
+                        frame.camera.set_photo(photo);
+                    }
                 }
+
+                let (distance, bearing) = travel_from_previous_osd(&mut self.previous_osd, osd);
+                self.mileage += distance;
+                frame.osd.mileage = self.mileage as f32;
+                frame.osd.h_speed = horizontal_speed(osd);
+                // The direction of the previous record is kept while the position doesn't change
+                if let Some(bearing) = bearing {
+                    self.direction_of_travel = Some(bearing as f32);
+                }
+                frame.osd.direction_of_travel =
+                    self.direction_of_travel.filter(|_| frame.osd.h_speed > 0.0);
+
+                self.photos
+                    .push_pano_mode(matches!(osd.flight_mode, FlightMode::Pano));
 
                 // Fill OSD record
                 frame.osd.fly_time = osd.fly_time;
                 frame.osd.latitude = osd.latitude;
                 frame.osd.longitude = osd.longitude;
-                // Fix altitude by adding the home point altitude
-                frame.osd.altitude = osd.altitude + frame.home.altitude;
                 frame.osd.height = osd.altitude;
                 frame.osd.vps_height = osd.s_wave_height;
 
@@ -186,9 +380,9 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 frame.osd.roll = osd.roll;
 
                 if frame.osd.flyc_state != Some(osd.flight_mode) {
-                    frame.app.tip = append_message(
-                        frame.app.tip,
-                        format!("Flight mode changed to {:?}.", osd.flight_mode),
+                    append_message(
+                        &mut frame.app.tip,
+                        &format!("Flight mode changed to {:?}.", osd.flight_mode),
                     );
                 }
                 frame.osd.flyc_state = Some(osd.flight_mode);
@@ -200,7 +394,7 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 frame.osd.flight_action = Some(osd.flight_action);
                 frame.osd.gps_num = osd.gps_num;
                 frame.osd.gps_level = osd.gps_level;
-                frame.osd.is_gpd_used = osd.is_gps_valid;
+                frame.osd.is_gps_used = osd.is_gps_valid;
                 frame.osd.non_gps_cause = Some(osd.non_gps_cause);
                 frame.osd.drone_type = Some(osd.drone_type);
                 frame.osd.is_swave_work = osd.is_swave_work;
@@ -213,7 +407,7 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 frame.osd.motor_start_failed_cause = Some(osd.motor_start_failed_cause);
                 frame.osd.is_imu_preheated = osd.is_imu_preheated;
                 frame.osd.imu_init_fail_reason = Some(osd.imu_init_fail_reason);
-                frame.osd.is_acceletor_over_range = osd.is_acceletor_over_range;
+                frame.osd.is_accelerometer_over_range = osd.is_accelerometer_over_range;
                 frame.osd.is_barometer_dead_in_air = osd.is_barometer_dead_in_air;
                 frame.osd.is_compass_error = osd.is_compass_error;
                 frame.osd.is_go_home_height_modified = osd.is_go_home_height_modified;
@@ -224,8 +418,17 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 frame.osd.is_vibrating = osd.is_vibrating;
                 frame.osd.is_vision_used = osd.is_vision_used;
                 frame.osd.voltage_warning = osd.voltage_warning;
+                frame.osd.wind_speed = osd.wind_speed;
+                frame.osd.wind_direction = osd.wind_direction;
+                frame.osd.position_source = osd.position_source;
+                frame.osd.motor_fail_reason = osd.motor_fail_reason;
+                frame.osd.control_device = osd.control_device;
+                frame.battery.low_warning = Some(osd.low_warning);
+                frame.battery.serious_low_warning = Some(osd.serious_low_warning);
+                frame.battery.low_warning_go_home = osd.low_warning_go_home;
+                frame.battery.serious_low_warning_landing = osd.serious_low_warning_landing;
 
-                frame_index += 1;
+                self.frame_index += 1;
             }
             Record::Gimbal(gimbal) => {
                 frame.gimbal.mode = Some(gimbal.mode);
@@ -233,46 +436,80 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 frame.gimbal.roll = gimbal.roll;
                 frame.gimbal.yaw = gimbal.yaw;
                 if !frame.gimbal.is_pitch_at_limit && gimbal.is_pitch_at_limit {
-                    frame.app.tip =
-                        append_message(frame.app.tip, "Gimbal pitch axis endpoint reached.")
+                    append_message(&mut frame.app.tip, "Gimbal pitch axis endpoint reached.")
                 }
                 frame.gimbal.is_pitch_at_limit = gimbal.is_pitch_at_limit;
                 if !frame.gimbal.is_roll_at_limit && gimbal.is_roll_at_limit {
-                    frame.app.tip =
-                        append_message(frame.app.tip, "Gimbal roll axis endpoint reached.")
+                    append_message(&mut frame.app.tip, "Gimbal roll axis endpoint reached.")
                 }
                 frame.gimbal.is_roll_at_limit = gimbal.is_roll_at_limit;
                 if !frame.gimbal.is_yaw_at_limit && gimbal.is_yaw_at_limit {
-                    frame.app.tip =
-                        append_message(frame.app.tip, "Gimbal yaw axis endpoint reached.")
+                    append_message(&mut frame.app.tip, "Gimbal yaw axis endpoint reached.")
                 }
                 frame.gimbal.is_yaw_at_limit = gimbal.is_yaw_at_limit;
                 frame.gimbal.is_stuck = gimbal.is_stuck;
             }
             Record::Camera(camera) => {
-                frame.camera.is_photo = camera.is_shooting_single_photo;
+                self.has_camera_record = true;
+                self.photos.push_camera(camera);
+                if !frame.camera.is_photo {
+                    if let Some(photo) = self.photos.take() {
+                        frame.camera.set_photo(photo);
+                    }
+                }
                 frame.camera.is_video = camera.is_recording;
                 frame.camera.sd_card_is_inserted = camera.has_sd_card;
                 frame.camera.sd_card_state = Some(camera.sd_card_state);
             }
             Record::RC(rc) => {
-                frame.rc.aileron = rc.aileron;
-                frame.rc.elevator = rc.elevator;
-                frame.rc.throttle = rc.throttle;
-                frame.rc.rudder = rc.rudder;
+                frame
+                    .rc
+                    .set_sticks(rc.aileron, rc.elevator, rc.throttle, rc.rudder);
+                frame.rc.return_button = Some(rc.return_btn);
+                frame.rc.shutter_button = Some(rc.shutter_btn_down);
+                self.photos.push_shutter(rc.shutter_btn_down);
+                frame.rc.record_button = Some(rc.record_btn_down);
+                frame.rc.playback_button = Some(rc.playback_btn_down);
+                frame.rc.c1_button = Some(rc.custom_function_btn1_down);
+                frame.rc.c2_button = Some(rc.custom_function_btn2_down);
             }
             Record::RCDisplayField(rc) => {
-                frame.rc.aileron = rc.aileron;
-                frame.rc.elevator = rc.elevator;
-                frame.rc.throttle = rc.throttle;
-                frame.rc.rudder = rc.rudder;
+                frame
+                    .rc
+                    .set_sticks(rc.aileron, rc.elevator, rc.throttle, rc.rudder);
+                frame.rc.mode_switch = Some(rc.mode_switch);
+                frame.rc.shutter_button = Some(rc.is_shutter_pressed);
+                frame.rc.record_button = Some(rc.is_record_pressed);
+                frame.rc.c1_button = Some(rc.is_c1_pressed);
+                frame.rc.c2_button = Some(rc.is_c2_pressed);
+                self.photos.push_shutter(rc.is_shutter_pressed);
+            }
+            Record::AppJoystick(joystick) => {
+                frame.app.aileron = Some(joystick.aileron);
+                frame.app.elevator = Some(joystick.elevator);
+                frame.app.throttle = Some(joystick.throttle);
+                frame.app.rudder = Some(joystick.rudder);
+                frame.app.aileron_normalized = Some(normalized_stick(joystick.aileron));
+                frame.app.elevator_normalized = Some(normalized_stick(joystick.elevator));
+                frame.app.throttle_normalized = Some(normalized_stick(joystick.throttle));
+                frame.app.rudder_normalized = Some(normalized_stick(joystick.rudder));
             }
             Record::CenterBattery(battery) => {
-                frame.battery.charge_level = battery.relative_capacity;
+                // Some logs leave it at 0: the SmartBattery records have it
+                if battery.relative_capacity > 0 {
+                    frame.battery.charge_level = battery.relative_capacity;
+                }
                 frame.battery.voltage = battery.voltage;
+                frame.battery.current = battery.current.abs();
+                self.has_battery_current = true;
                 frame.battery.current_capacity = battery.current_capacity as u32;
                 frame.battery.full_capacity = battery.full_capacity as u32;
-                frame.battery.full_capacity = battery.full_capacity as u32;
+                frame.battery.cycle_count = Some(battery.number_of_discharges);
+                frame.battery.life = valid_life(battery.life);
+                // Missing from the shortest records
+                if battery.temperature != 0.0 {
+                    frame.battery.temperature = battery.temperature;
+                }
                 frame.battery.is_cell_voltage_estimated = false;
 
                 let cell_num = frame.battery.cell_voltages.len();
@@ -298,51 +535,129 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
             Record::SmartBattery(battery) => {
                 frame.battery.charge_level = battery.percent;
                 frame.battery.voltage = battery.voltage;
+                frame.battery.useful_time = Some(battery.useful_time);
+                frame.battery.go_home_time = Some(battery.go_home_time);
+                frame.battery.land_time = Some(battery.land_time);
+                frame.battery.go_home_battery = Some(battery.go_home_battery);
+                frame.battery.land_battery = Some(battery.land_battery);
+                frame.battery.status = Some(battery.status);
+                frame.battery.is_low_warning = battery.is_low_warning;
+                frame.battery.is_serious_low_warning = battery.is_serious_low_warning;
+                frame.battery.is_go_home_battery_reached = battery.is_go_home_battery_reached;
+                frame.battery.is_land_battery_reached = battery.is_land_battery_reached;
+                frame.battery.go_home_status = Some(battery.go_home_status);
+                frame.battery.go_home_countdown =
+                    (battery.go_home_countdown > 0).then_some(battery.go_home_countdown);
+                // In milliamperes in the logs without other current, written by recent aircraft
+                if !self.has_battery_current {
+                    frame.battery.current = battery.current / 1000.0;
+                }
+            }
+            Record::FlightControllerCommonOSDField(FlightControllerCommonOSDField::BatteryOsd(
+                battery,
+            )) => {
+                frame.battery.useful_time = Some(battery.useful_time);
+                frame.battery.go_home_time = battery.go_home_time;
+                frame.battery.land_time = Some(battery.land_time);
+                frame.battery.go_home_battery = Some(battery.go_home_battery.into());
+                frame.battery.land_battery = Some(battery.land_battery.into());
             }
             Record::SmartBatteryGroup(battery_group) => match battery_group {
-                SmartBatteryGroup::SmartBatteryStatic(_) => {}
+                SmartBatteryGroup::SmartBatteryStatic(battery) => {
+                    match battery.index {
+                        1 => frame.battery1.update_static(battery),
+                        2 => frame.battery2.update_static(battery),
+                        _ => {}
+                    }
+                    // The first battery stands for all of them in logs without a total
+                    if battery.index == 0 || (battery.index == 1 && !self.has_total_battery) {
+                        frame.battery.cycle_count = Some(battery.loop_times);
+                        frame.battery.life = valid_life(battery.battery_life);
+                    }
+                }
                 SmartBatteryGroup::SmartBatteryDynamic(battery) => {
-                    // when there are multiple batteries, only one contains accurate values at index 1
-                    if details.product_type.battery_num() < 2 || battery.index == 1 {
+                    self.has_total_battery |= battery.index == 0;
+                    match battery.index {
+                        1 => frame.battery1.update(battery),
+                        2 => frame.battery2.update(battery),
+                        _ => {}
+                    }
+                    // The first battery stands for all of them in logs without a total
+                    if battery.index == 0 || (battery.index == 1 && !self.has_total_battery) {
                         frame.battery.voltage = battery.current_voltage;
                         frame.battery.current = battery.current_current;
+                        self.has_battery_current = true;
                         frame.battery.current_capacity = battery.remained_capacity;
                         frame.battery.full_capacity = battery.full_capacity;
                         frame.battery.charge_level = battery.capacity_percent;
                         frame.battery.temperature = battery.temperature;
                     }
                 }
+                // A record with some of the cells only would put the others at 0: the frame keeps
+                // the cells of the last complete record.
+                SmartBatteryGroup::SmartBatterySingleVoltage(battery) if battery.is_partial() => {}
                 SmartBatteryGroup::SmartBatterySingleVoltage(battery) => {
-                    let cell_num = frame
-                        .battery
-                        .cell_voltages
-                        .len()
-                        .min(battery.cell_count as usize);
+                    match battery.index {
+                        1 => frame.battery1.cell_voltages = Some(battery.cell_voltages.clone()),
+                        2 => frame.battery2.cell_voltages = Some(battery.cell_voltages.clone()),
+                        _ => {}
+                    }
+                    // The cells of the first battery stand for all of them
+                    if battery.index <= 1 {
+                        let cell_num = frame
+                            .battery
+                            .cell_voltages
+                            .len()
+                            .min(battery.cell_count as usize);
 
-                    frame.battery.is_cell_voltage_estimated = false;
+                        frame.battery.is_cell_voltage_estimated = false;
 
-                    frame.battery.cell_voltages[..cell_num]
-                        .copy_from_slice(&battery.cell_voltages[..cell_num]);
+                        frame.battery.cell_voltages[..cell_num]
+                            .copy_from_slice(&battery.cell_voltages[..cell_num]);
+                    }
                 }
             },
+            Record::VisionGroup(group) => {
+                for entry in &group.entries {
+                    frame.vision.update(entry);
+                }
+            }
             Record::OFDM(ofdm) => {
+                let signal = Some(signal_percent(ofdm.signal, frame.osd.drone_type));
                 if ofdm.is_up {
-                    frame.rc.uplink_signal = Some(ofdm.signal_percent);
+                    frame.rc.uplink_signal = signal;
                 } else {
-                    frame.rc.downlink_signal = Some(ofdm.signal_percent);
+                    frame.rc.downlink_signal = signal;
                 }
             }
             Record::Custom(custom) => {
+                self.has_custom_record = true;
                 frame.custom.date_time = custom.update_timestamp;
+                if custom.camera_shoot == 1 && custom.video_shoot == 0 {
+                    // Two records in the same frame are the same photo
+                    if self.photos.push_custom() {
+                        if frame.camera.continues_series {
+                            self.photos.put_off(Photo::New);
+                        } else {
+                            frame.camera.set_photo(Photo::New);
+                        }
+                    }
+                }
+                if !self.has_camera_record && custom.camera_shoot == 0 {
+                    match custom.video_shoot {
+                        1 => frame.camera.is_video = true,
+                        2 => frame.camera.is_video = false,
+                        _ => {}
+                    }
+                }
             }
             Record::Home(home) => {
-                frame.home.latitude = home.latitude;
-                frame.home.longitude = home.longitude;
-                // If home_altitude was not previously set, also update osd.altitude
-                if frame.home.altitude == f32::default() {
-                    frame.osd.altitude += home.altitude;
+                // Before the GNSS fix, the position is a sentinel value out of range
+                if home.latitude.abs() <= 90.0 && home.longitude.abs() <= 180.0 {
+                    frame.home.latitude = home.latitude;
+                    frame.home.longitude = home.longitude;
                 }
-                frame.home.altitude = home.altitude;
+                frame.home.altitude = self.home_altitude.unwrap_or(home.altitude);
                 frame.home.height_limit = home.max_allowed_height;
                 frame.home.is_home_record = home.is_home_record;
                 frame.home.go_home_mode = Some(home.go_home_mode);
@@ -365,28 +680,261 @@ pub fn records_to_frames(records: Vec<Record>, details: Details) -> Vec<Frame> {
                 }
                 frame.home.max_allowed_height = home.max_allowed_height;
                 frame.home.current_flight_record_index = home.current_flight_record_index;
+                frame.home.aircraft_head_direction = home.aircraft_head_direction;
+            }
+            Record::Firmware(firmware) => frame.firmware.update(firmware),
+            Record::MCParams(params) => {
+                frame.rc.fail_safe_action = Some(params.fail_safe_protection)
+            }
+            Record::AppGPS(gps) => {
+                if has_position(gps.latitude, gps.longitude) {
+                    frame.app.latitude = Some(gps.latitude);
+                    frame.app.longitude = Some(gps.longitude);
+                }
+            }
+            Record::ComponentSerial(component) => {
+                self.serials.update(component);
+                frame.serial = self.serials.or(&self.fallback_serials);
+            }
+            Record::AircraftInfo(AircraftInfo {
+                message: AircraftInfoMessage::SerialNumbers(serial_numbers),
+                ..
+            }) => {
+                self.serials.update_batteries(&serial_numbers.battery_sns);
+                frame.serial = self.serials.or(&self.fallback_serials);
             }
             Record::Recover(recover) => {
-                frame.recover.app_platform = Some(recover.app_platform);
-                frame.recover.app_version = recover.app_version;
-                frame.recover.aircraft_name = recover.aircraft_name;
-                frame.recover.aircraft_sn = recover.aircraft_sn;
-                frame.recover.camera_sn = recover.camera_sn;
-                frame.recover.rc_sn = recover.rc_sn;
-                frame.recover.battery_sn = recover.battery_sn;
+                self.fallback_serials.update_from_recover(recover);
+                frame.serial = self.serials.or(&self.fallback_serials);
+
+                frame.recover.app_platform = Some(recover.app_platform.clone());
+                frame.recover.app_version = recover.app_version.clone();
+                frame.recover.aircraft_name = recover.aircraft_name.clone();
+                frame.recover.aircraft_sn = recover.aircraft_sn.clone();
+                frame.recover.camera_sn = recover.camera_sn.clone();
+                frame.recover.rc_sn = recover.rc_sn.clone();
+                frame.recover.battery_sn = recover.battery_sn.clone();
+            }
+            Record::RTKDifference(rtk) => frame.rtk.update(rtk, self.geoid_height),
+            Record::GroundStationPushData(data) => {
+                // The first altitude of the home point: the next ones vary with the GNSS noise
+                if let (None, Some(geoid_height)) = (self.home_altitude, data.geoid_height) {
+                    if data.home_ellipsoid_height != 0.0 {
+                        let altitude = data.home_ellipsoid_height - geoid_height;
+                        self.geoid_height = Some(geoid_height);
+                        self.home_altitude = Some(altitude);
+                        frame.home.altitude = altitude;
+                    }
+                }
+            }
+            Record::GOBusiness(business) => {
+                if let Some(status) = &business.status {
+                    frame.app.status = (!status.text.is_empty()).then(|| status.text.clone());
+                    frame.app.status_level = status.level.filter(|_| frame.app.status.is_some());
+                }
+                for tip in business.tips.iter().flatten() {
+                    append_message(&mut frame.app.tip, tip.text.as_str());
+                }
+                for warning in business.warnings.iter().flatten() {
+                    if warning.level.unwrap_or_default() >= 2 {
+                        append_message(&mut frame.app.warn, warning.text.as_str());
+                    } else {
+                        append_message(&mut frame.app.tip, warning.text.as_str());
+                    }
+                }
+            }
+            // Each record lists all the aircraft received: a second one in the frame replaces it
+            Record::ADSBFlightData(data) => {
+                frame.adsb.clone_from(&data.aircraft);
             }
             Record::AppTip(app_tip) => {
-                frame.app.tip = append_message(frame.app.tip, app_tip.message);
+                append_message(&mut frame.app.tip, app_tip.message.as_str());
             }
             Record::AppWarn(app_warn) => {
-                frame.app.warn = append_message(frame.app.warn, app_warn.message);
+                append_message(&mut frame.app.warn, app_warn.message.as_str());
             }
             Record::AppSeriousWarn(app_serious_warn) => {
-                frame.app.warn = append_message(frame.app.warn, app_serious_warn.message);
+                append_message(&mut frame.app.warn, app_serious_warn.message.as_str());
             }
             _ => {}
         }
+        completed
     }
 
-    frames
+    /// Returns the last frame: a frame is only returned when the next OSD record starts a new one.
+    fn finish(mut self) -> Option<Frame> {
+        (self.frame_index > 0).then(|| {
+            self.frame.finalize();
+            self.frame
+        })
+    }
+}
+
+/// Horizontal distance in meters since the previous OSD record: between their positions, or
+/// from their speeds while a position is missing. Also the bearing between the positions, in
+/// degrees, when they differ.
+fn travel_from_previous_osd(
+    previous_osd: &mut Option<(f64, f64, f32, f32)>,
+    osd: &OSD,
+) -> (f64, Option<f64>) {
+    let speed = horizontal_speed(osd);
+    let previous = previous_osd.replace((osd.latitude, osd.longitude, osd.fly_time, speed));
+    let Some((latitude, longitude, fly_time, previous_speed)) = previous else {
+        return (0.0, None);
+    };
+    if has_position(latitude, longitude) && has_position(osd.latitude, osd.longitude) {
+        let bearing = (latitude != osd.latitude || longitude != osd.longitude)
+            .then(|| bearing(latitude, longitude, osd.latitude, osd.longitude));
+        (
+            distance(latitude, longitude, osd.latitude, osd.longitude),
+            bearing,
+        )
+    } else if osd.fly_time > fly_time {
+        let distance = (previous_speed + speed) / 2.0 * (osd.fly_time - fly_time);
+        (f64::from(distance), None)
+    } else {
+        (0.0, None)
+    }
+}
+
+/// Whether the coordinates are a position: without a position, they are almost 0, not always
+/// exactly
+fn has_position(latitude: f64, longitude: f64) -> bool {
+    (latitude.abs() > 1e-4 || longitude.abs() > 1e-4)
+        && latitude.abs() <= 90.0
+        && longitude.abs() <= 180.0
+}
+
+/// Horizontal speed in meters per second, with a square root rather than `hypot` to get the same
+/// result in WebAssembly
+fn horizontal_speed(osd: &OSD) -> f32 {
+    (osd.speed_x * osd.speed_x + osd.speed_y * osd.speed_y).sqrt()
+}
+
+/// Initial bearing from a position to another, in degrees from the north, from 0 to 360
+fn bearing(latitude1: f64, longitude1: f64, latitude2: f64, longitude2: f64) -> f64 {
+    let (latitude1, latitude2) = (latitude1.to_radians(), latitude2.to_radians());
+    let longitude = (longitude2 - longitude1).to_radians();
+    let y = longitude.sin() * latitude2.cos();
+    let x = latitude1.cos() * latitude2.sin() - latitude1.sin() * latitude2.cos() * longitude.cos();
+    y.atan2(x).to_degrees().rem_euclid(360.0)
+}
+
+/// Distance in meters between two positions in degrees, on a sphere of the mean radius of the
+/// Earth
+fn distance(latitude1: f64, longitude1: f64, latitude2: f64, longitude2: f64) -> f64 {
+    const EARTH_RADIUS: f64 = 6_371_000.0;
+    let (latitude1, latitude2) = (latitude1.to_radians(), latitude2.to_radians());
+    let half_latitude = (latitude2 - latitude1) / 2.0;
+    let half_longitude = (longitude2 - longitude1).to_radians() / 2.0;
+    let a = half_latitude.sin().powi(2)
+        + latitude1.cos() * latitude2.cos() * half_longitude.sin().powi(2);
+    2.0 * EARTH_RADIUS * a.sqrt().asin()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::details::ProductType;
+    use crate::record::smart_battery_group::SmartBatterySingleVoltage;
+
+    #[test]
+    fn bearing_between_two_positions() {
+        assert_eq!(bearing(45.0, 6.0, 46.0, 6.0), 0.0);
+        assert!((bearing(0.0, 6.0, 0.0, 7.0) - 90.0).abs() < 1e-9);
+        assert!((bearing(46.0, 6.0, 45.0, 6.0) - 180.0).abs() < 1e-9);
+        assert!((bearing(0.0, 7.0, 0.0, 6.0) - 270.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn distance_between_two_positions() {
+        // One degree of latitude, then one degree of longitude at the equator
+        assert!((distance(45.0, 6.0, 46.0, 6.0) - 111_195.0).abs() < 1.0);
+        assert!((distance(0.0, 6.0, 0.0, 7.0) - 111_195.0).abs() < 1.0);
+        assert_eq!(distance(45.0, 6.0, 45.0, 6.0), 0.0);
+    }
+
+    fn cells(index: u8, millivolts: &[u16]) -> Record {
+        Record::SmartBatteryGroup(SmartBatteryGroup::SmartBatterySingleVoltage(
+            SmartBatterySingleVoltage {
+                index,
+                cell_count: millivolts.len() as u8,
+                cell_voltages: millivolts.iter().map(|v| *v as f32 / 1000.0).collect(),
+            },
+        ))
+    }
+
+    fn builder(product_type: ProductType) -> FrameBuilder {
+        FrameBuilder::new(&Details {
+            product_type,
+            ..Details::default()
+        })
+    }
+
+    #[test]
+    fn the_matrice_4_series_have_their_number_of_cells() {
+        assert_eq!(builder(ProductType::Matrice4).frame.battery.cell_num, 4);
+        assert_eq!(builder(ProductType::Matrice4D).frame.battery.cell_num, 6);
+        assert_eq!(ProductType::from(150), ProductType::Matrice4);
+        assert_eq!(ProductType::from(178), ProductType::Matrice4D);
+    }
+
+    /// The Matrice 4D series alternates records of its six cells with records of the first cell
+    /// only (mocked values).
+    #[test]
+    fn the_cells_of_a_record_with_the_first_cell_only_are_ignored() {
+        let mut builder = builder(ProductType::Matrice4D);
+        builder.push(&cells(0, &[3775, 3772, 3774, 3775, 3775, 3768]));
+        builder.push(&cells(0, &[3787, 0, 0, 0, 0, 0]));
+
+        assert_eq!(
+            builder.frame.battery.cell_voltages,
+            [3.775, 3.772, 3.774, 3.775, 3.775, 3.768]
+        );
+        assert!(!builder.frame.battery.is_cell_voltage_estimated);
+
+        builder.push(&cells(0, &[3793, 3793, 3794, 3797, 3797, 3791]));
+        assert_eq!(
+            builder.frame.battery.cell_voltages,
+            [3.793, 3.793, 3.794, 3.797, 3.797, 3.791]
+        );
+    }
+
+    #[test]
+    fn the_cells_of_each_battery_skip_the_partial_records_too() {
+        let mut builder = builder(ProductType::Matrice30);
+        builder.push(&cells(2, &[3830, 3835, 3842, 3845, 3847, 3839]));
+        builder.push(&cells(2, &[3829, 0, 0, 0, 0, 0]));
+
+        assert_eq!(
+            builder.frame.battery2.cell_voltages,
+            Some(vec![3.83, 3.835, 3.842, 3.845, 3.847, 3.839])
+        );
+    }
+
+    /// A cell reading 0 among others is a reading of that cell, not a partial record.
+    #[test]
+    fn a_cell_at_0_is_kept() {
+        let mut mavic = builder(ProductType::Mavic2);
+        mavic.push(&cells(0, &[3800, 3800, 3800, 3800]));
+        mavic.push(&cells(0, &[3800, 3800, 0, 3800]));
+        assert_eq!(mavic.frame.battery.cell_voltages, [3.8, 3.8, 0.0, 3.8]);
+
+        let mut matrice = builder(ProductType::Matrice30);
+        matrice.push(&cells(2, &[3830, 3835, 3842, 3845, 3847, 3839]));
+        matrice.push(&cells(2, &[3830, 3835, 0, 3845, 3847, 3839]));
+        assert_eq!(
+            matrice.frame.battery2.cell_voltages,
+            Some(vec![3.83, 3.835, 0.0, 3.845, 3.847, 3.839])
+        );
+    }
+
+    #[test]
+    fn a_photo_and_its_series_are_in_one_frame_only() {
+        let mut frame = Frame::default();
+        frame.camera.set_photo(Photo::Next);
+        assert!(frame.camera.is_photo && frame.camera.continues_series);
+        frame.reset();
+        assert!(!frame.camera.is_photo && !frame.camera.continues_series);
+    }
 }

@@ -3,8 +3,9 @@ use serde::Serialize;
 use tsify_next::Tsify;
 
 use crate::record::osd::{
-    AppCommand, BatteryType, DroneType, FlightAction, FlightMode, GoHomeStatus, ImuInitFailReason,
-    MotorStartFailedCause, NonGPSCause,
+    AppCommand, BatteryType, ControlDevice, DroneType, FlightAction, FlightMode, GoHomeStatus,
+    ImuInitFailReason, MotorFailReason, MotorStartFailedCause, NonGPSCause, PositionSource,
+    WindDirection,
 };
 
 #[derive(Serialize, Debug, Default, Clone)]
@@ -23,7 +24,8 @@ pub struct FrameOSD {
     pub height_max: f32,
     /// Visual Positioning System height in meters
     pub vps_height: f32,
-    /// Altitude above sea level in meters
+    /// Altitude above sea level in meters: the height plus the altitude of the home point, see
+    /// its precision there
     pub altitude: f32,
     /// Speed along the X-axis in meters per second
     pub x_speed: f32,
@@ -53,7 +55,7 @@ pub struct FrameOSD {
     #[cfg_attr(target_arch = "wasm32", tsify(optional))]
     pub flight_action: Option<FlightAction>,
     /// Indicates if GPS is being used
-    pub is_gpd_used: bool,
+    pub is_gps_used: bool,
     /// Reason for not using GPS
     #[cfg_attr(target_arch = "wasm32", tsify(optional))]
     pub non_gps_cause: Option<NonGPSCause>,
@@ -89,7 +91,7 @@ pub struct FrameOSD {
     #[cfg_attr(target_arch = "wasm32", tsify(optional))]
     pub imu_init_fail_reason: Option<ImuInitFailReason>,
     /// Indicates if the accelerometer is over range
-    pub is_acceletor_over_range: bool,
+    pub is_accelerometer_over_range: bool,
     /// Indicates if the barometer is malfunctioning in air
     pub is_barometer_dead_in_air: bool,
     /// Indicates if there's a compass error
@@ -110,4 +112,31 @@ pub struct FrameOSD {
     pub is_vision_used: bool,
     /// Battery voltage warning level
     pub voltage_warning: u8,
+    /// Wind speed estimated by the aircraft, in m/s
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub wind_speed: Option<f32>,
+    /// Direction the wind comes from
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub wind_direction: Option<WindDirection>,
+    /// Source of the position of the aircraft
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub position_source: Option<PositionSource>,
+    /// Horizontal distance traveled since the start of the log in meters: from the positions, or
+    /// from the speed while there is no position
+    pub mileage: f32,
+    /// Horizontal speed in meters per second
+    pub h_speed: f32,
+    /// Maximum horizontal speed reached in meters per second
+    pub h_speed_max: f32,
+    /// Direction of the movement in degrees from the north, from 0 to 360: the bearing between
+    /// the last two different positions, none when the aircraft doesn't move. Noisy below 1 m/s
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub direction_of_travel: Option<f32>,
+    /// Why the motors failed to start or stopped
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub motor_fail_reason: Option<MotorFailReason>,
+    /// Device controlling the aircraft: the remote controller, an app or the aircraft itself in
+    /// the intelligent flight modes
+    #[cfg_attr(target_arch = "wasm32", tsify(optional))]
+    pub control_device: Option<ControlDevice>,
 }

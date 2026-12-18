@@ -1,7 +1,7 @@
 [package]
 name = "dji-log-parser"
 categories.workspace = true
-version.workspace = true
+version = "0.9.0"
 description = "Library for parsing DJI txt logs"
 authors.workspace = true
 repository.workspace = true
@@ -9,7 +9,9 @@ license.workspace = true
 keywords.workspace = true
 edition.workspace = true
 publish = true
-readme = "../README.md"
+readme = "README.md"
+# Real flight logs used by snapshot tests: not needed by crate users
+exclude = ["tests"]
 
 [features]
 native-async = ["async-channel"]
@@ -21,8 +23,8 @@ binrw.workspace = true
 cbc.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 crc64.workspace = true
+num_enum.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_with = "3"
 serde_json.workspace = true
 thiserror.workspace = true
 
@@ -41,3 +43,11 @@ web-sys = { workspace = true, features = [
     "RequestInit",
     "Response",
 ] }
+
+[dev-dependencies]
+insta = { workspace = true, features = ["json"] }
+
+# Corpus test, which downloads logs
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+sha2.workspace = true
+zip = { workspace = true, features = ["deflate"] }
