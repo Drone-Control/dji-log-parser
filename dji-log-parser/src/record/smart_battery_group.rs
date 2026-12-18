@@ -207,6 +207,17 @@ impl SmartBatterySingleVoltage {
     fn is_plausible(&self) -> bool {
         self.cell_voltages.iter().all(|voltage| *voltage < 5.0)
     }
+
+    /// Whether the record holds the first cell only, the others at 0: the Matrice 4D series writes
+    /// every other record this way. A cell at 0 among others is kept, as a reading of that cell.
+    pub fn is_partial(&self) -> bool {
+        match self.cell_voltages.split_first() {
+            Some((first, others)) => {
+                *first > 0.0 && !others.is_empty() && others.iter().all(|v| *v == 0.0)
+            }
+            None => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +334,49 @@ mod tests {
             legacy.cell_voltages,
             [4.201, 4.215, 4.216, 4.196, 4.221, 4.213]
         );
+    }
+
+    /// Cell voltages record of version 14, with the kind of information first, as the Matrice 4D
+    /// series writes them: battery 0, six cells. Mocked values.
+    fn matrice_4d_cells(cells: [u16; 6]) -> Vec<u8> {
+        let mut data = vec![3, 0, 6];
+        for cell in cells {
+            data.extend(cell.to_le_bytes());
+        }
+        data.push(0);
+        data
+    }
+
+    #[test]
+    fn complete_cell_voltages_of_a_matrice_4d() {
+        let info = single_voltage(14, &matrice_4d_cells([3775, 3772, 3774, 3775, 3775, 3768]));
+        assert_eq!((info.index, info.cell_count), (0, 6));
+        assert_eq!(
+            info.cell_voltages,
+            [3.775, 3.772, 3.774, 3.775, 3.775, 3.768]
+        );
+        assert!(!info.is_partial());
+    }
+
+    /// Every other record of the Matrice 4D series has the first cell only.
+    #[test]
+    fn first_cell_only_of_a_matrice_4d_is_partial() {
+        let info = single_voltage(14, &matrice_4d_cells([3787, 0, 0, 0, 0, 0]));
+        assert_eq!(info.cell_count, 6);
+        assert!(info.is_partial());
+    }
+
+    #[test]
+    fn record_without_any_cell_is_not_partial() {
+        assert!(!single_voltage(14, &matrice_4d_cells([0; 6])).is_partial());
+    }
+
+    #[test]
+    fn a_cell_at_0_among_others_is_not_partial() {
+        let info = single_voltage(14, &matrice_4d_cells([3775, 3772, 0, 3775, 3775, 3768]));
+        assert!(!info.is_partial());
+        let info = single_voltage(14, &matrice_4d_cells([0, 3772, 3774, 3775, 3775, 3768]));
+        assert!(!info.is_partial());
     }
 
     #[test]

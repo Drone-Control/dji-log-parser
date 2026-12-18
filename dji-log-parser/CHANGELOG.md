@@ -9,6 +9,7 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 - Records: `Camera` has a new public field, `photo_state`, and `RCDisplayField` has three, `is_shutter_pressed`, `is_c1_pressed` and `is_c2_pressed`: code that builds them must add them.
 - Records: the flight modes 46 and 50 to 55 are `Timelapse`, `POI`, `SmartTrack`, `MotorStopLanding`, `PreManual`, `Normal` and `Sport`, instead of `Unknown`.
 - Records: the drone types 101, 106, 123 and 164 are `SpectaAir`, `SpectaMini`, `SkyroverX1` and `SkyroverS1`, 33 is `Matrice210` as 28, 34 is `AgrasMG1` as 19, and the IMU initialization failure 2 is `GyroDead`, instead of `Unknown`.
+- Details: the product types 150 and 178 are `Matrice4` (Matrice 4E and 4T) and `Matrice4D` (Matrice 4D and 4TD), instead of `Unknown`.
 - Frames: `FrameCamera` has a new public field, `continues_series`, and `FrameApp` has two, `status` and `status_level`: code that builds them with all their fields, without `..Default::default()`, must add them.
 
 ### Added
@@ -21,6 +22,7 @@ Changes of the `dji-log-parser` library: the records, frames and details it read
 
 ### Fixed
 
+- Frames: the battery cells of the Matrice 4D series. Every other cell voltages record of these aircraft has the first cell only, the others at 0: the frames had 0 for these cells in about half of the flight, and only 4 of the 6 cells. Records with the first cell only are now ignored, and the Matrice 4 and 4D series have their number of cells, 4 and 6 (#47).
 - Records: `CenterBattery.temperature`, `connectState`, `sumLearnCount` and `latestLearnCycle` were always 0 in the logs before version 8, which have them: `battery.temperature` of the frames is now given for these flights too.
 - Frames: `camera.isPhoto` missed most photos of the bursts and exposure brackets, all of them on the recent aircraft, and some photos of the intervals. Each photo of a series is now in its own frame (25 photos instead of 9 on a Mavic Pro log, 40 instead of 0 on a Mavic 4 Pro one), and a panorama is one photo, delimited by the Pano flight mode. The photos the camera records don't show are found from the photos left and the free space of the SD card: their number is an estimate in the logs without the photo flag of the Custom records.
 - Frames: `camera.isPhoto` counted the first photo of the log twice when a camera record showed it before the Custom record.

@@ -593,6 +593,9 @@ impl FrameBuilder {
                         frame.battery.temperature = battery.temperature;
                     }
                 }
+                // A record with some of the cells only would put the others at 0: the frame keeps
+                // the cells of the last complete record.
+                SmartBatteryGroup::SmartBatterySingleVoltage(battery) if battery.is_partial() => {}
                 SmartBatteryGroup::SmartBatterySingleVoltage(battery) => {
                     match battery.index {
                         1 => frame.battery1.cell_voltages = Some(battery.cell_voltages.clone()),
@@ -832,6 +835,8 @@ fn distance(latitude1: f64, longitude1: f64, latitude2: f64, longitude2: f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::details::ProductType;
+    use crate::record::smart_battery_group::SmartBatterySingleVoltage;
 
     #[test]
     fn bearing_between_two_positions() {
@@ -847,6 +852,81 @@ mod tests {
         assert!((distance(45.0, 6.0, 46.0, 6.0) - 111_195.0).abs() < 1.0);
         assert!((distance(0.0, 6.0, 0.0, 7.0) - 111_195.0).abs() < 1.0);
         assert_eq!(distance(45.0, 6.0, 45.0, 6.0), 0.0);
+    }
+
+    fn cells(index: u8, millivolts: &[u16]) -> Record {
+        Record::SmartBatteryGroup(SmartBatteryGroup::SmartBatterySingleVoltage(
+            SmartBatterySingleVoltage {
+                index,
+                cell_count: millivolts.len() as u8,
+                cell_voltages: millivolts.iter().map(|v| *v as f32 / 1000.0).collect(),
+            },
+        ))
+    }
+
+    fn builder(product_type: ProductType) -> FrameBuilder {
+        FrameBuilder::new(&Details {
+            product_type,
+            ..Details::default()
+        })
+    }
+
+    #[test]
+    fn the_matrice_4_series_have_their_number_of_cells() {
+        assert_eq!(builder(ProductType::Matrice4).frame.battery.cell_num, 4);
+        assert_eq!(builder(ProductType::Matrice4D).frame.battery.cell_num, 6);
+        assert_eq!(ProductType::from(150), ProductType::Matrice4);
+        assert_eq!(ProductType::from(178), ProductType::Matrice4D);
+    }
+
+    /// The Matrice 4D series alternates records of its six cells with records of the first cell
+    /// only (mocked values).
+    #[test]
+    fn the_cells_of_a_record_with_the_first_cell_only_are_ignored() {
+        let mut builder = builder(ProductType::Matrice4D);
+        builder.push(&cells(0, &[3775, 3772, 3774, 3775, 3775, 3768]));
+        builder.push(&cells(0, &[3787, 0, 0, 0, 0, 0]));
+
+        assert_eq!(
+            builder.frame.battery.cell_voltages,
+            [3.775, 3.772, 3.774, 3.775, 3.775, 3.768]
+        );
+        assert!(!builder.frame.battery.is_cell_voltage_estimated);
+
+        builder.push(&cells(0, &[3793, 3793, 3794, 3797, 3797, 3791]));
+        assert_eq!(
+            builder.frame.battery.cell_voltages,
+            [3.793, 3.793, 3.794, 3.797, 3.797, 3.791]
+        );
+    }
+
+    #[test]
+    fn the_cells_of_each_battery_skip_the_partial_records_too() {
+        let mut builder = builder(ProductType::Matrice30);
+        builder.push(&cells(2, &[3830, 3835, 3842, 3845, 3847, 3839]));
+        builder.push(&cells(2, &[3829, 0, 0, 0, 0, 0]));
+
+        assert_eq!(
+            builder.frame.battery2.cell_voltages,
+            Some(vec![3.83, 3.835, 3.842, 3.845, 3.847, 3.839])
+        );
+    }
+
+    /// A cell reading 0 among others is a reading of that cell, not a partial record.
+    #[test]
+    fn a_cell_at_0_is_kept() {
+        let mut mavic = builder(ProductType::Mavic2);
+        mavic.push(&cells(0, &[3800, 3800, 3800, 3800]));
+        mavic.push(&cells(0, &[3800, 3800, 0, 3800]));
+        assert_eq!(mavic.frame.battery.cell_voltages, [3.8, 3.8, 0.0, 3.8]);
+
+        let mut matrice = builder(ProductType::Matrice30);
+        matrice.push(&cells(2, &[3830, 3835, 3842, 3845, 3847, 3839]));
+        matrice.push(&cells(2, &[3830, 3835, 0, 3845, 3847, 3839]));
+        assert_eq!(
+            matrice.frame.battery2.cell_voltages,
+            Some(vec![3.83, 3.835, 0.0, 3.845, 3.847, 3.839])
+        );
     }
 
     #[test]
